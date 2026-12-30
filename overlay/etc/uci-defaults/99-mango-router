@@ -1,0 +1,9 @@
+#!/bin/sh
+# uci-defaults is committed by OpenWrt after first boot. Keep custom hostnames.
+if [ "$(uci -q get system.@system[0].hostname)" = OpenWrt ]; then
+    uci set system.@system[0].hostname=MangoRouter
+fi
+if [ -n "$(uci -q get uhttpd.main.listen_https)" ]; then
+    uci set uhttpd.main.redirect_https=1
+fi
+exit 0

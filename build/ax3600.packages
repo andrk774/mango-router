@@ -1,0 +1,1 @@
+luci-ssl luci-i18n-base-ru luci-i18n-firewall-ru luci-proto-wireguard wireguard-tools kmod-wireguard uhttpd-mod-ubus rpcd-mod-file rpcd-mod-iwinfo luci-app-pbr luci-app-mwan3 luci-app-adblock-fast luci-app-nlbwmon luci-app-sqm

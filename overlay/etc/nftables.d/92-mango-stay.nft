@@ -1,0 +1,19 @@
+# Reserved guest bridge. The empty set denies all routed access by default.
+# The helper inserts only the current physical WAN interface with a timeout.
+set mango_wan {
+	type ifname
+	flags timeout
+}
+chain mango_guest_input {
+	type filter hook input priority -10; policy accept;
+	iifname "br-mguest" meta nfproto ipv4 udp sport 68 udp dport 67 return
+	iifname "br-mguest" drop
+}
+chain mango_guest_forward {
+	type filter hook forward priority -10; policy accept;
+	iifname "br-mguest" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } drop
+	iifname "br-mguest" ip saddr 172.30.247.0/24 oifname @mango_wan return
+	oifname "br-mguest" ip daddr 172.30.247.0/24 iifname @mango_wan ct state established,related return
+	iifname "br-mguest" drop
+	oifname "br-mguest" drop
+}
