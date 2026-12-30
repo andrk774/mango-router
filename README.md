@@ -9,6 +9,28 @@
 
 Перед испытаниями прочтите [инструкцию AX3600](docs/AX3600.md) или [инструкцию BE7000](docs/BE7000.md).
 
+## Как выглядит Mango Router
+
+**[AX3600 · 50 снимков](docs/screenshots/ax3600/README.md)**　·　**[BE7000 · 32 снимка](docs/screenshots/be7000/README.md)**　·　[Перейти к разделу](docs/screenshots/README.md)
+
+Все пять вкладок на компьютере и телефоне в светлой и тёмной темах. На снимках показана панель с демонстрационными данными. Нажмите на изображение, чтобы открыть его целиком.
+
+| AX3600 · OpenWrt | BE7000 · только чтение |
+|:---:|:---:|
+| **[Обзор](docs/screenshots/ax3600/README.md#обзор)**<br>[<img src="docs/screenshots/ax3600/ax3600-home-desktop-light.png" width="420" alt="AX3600 · Обзор сети, компьютер, светлая тема">](docs/screenshots/ax3600/ax3600-home-desktop-light.png) | **[Обзор](docs/screenshots/be7000/README.md#обзор)**<br>[<img src="docs/screenshots/be7000/be7000-home-desktop-dark.png" width="420" alt="BE7000 · Обзор сети, компьютер, тёмная тема">](docs/screenshots/be7000/be7000-home-desktop-dark.png) |
+| **[Устройства](docs/screenshots/ax3600/README.md#устройства)**<br>[<img src="docs/screenshots/ax3600/ax3600-clients-desktop-light.png" width="420" alt="AX3600 · Список устройств, компьютер, светлая тема">](docs/screenshots/ax3600/ax3600-clients-desktop-light.png) | **[Устройства](docs/screenshots/be7000/README.md#устройства)**<br>[<img src="docs/screenshots/be7000/be7000-clients-desktop-dark.png" width="420" alt="BE7000 · Список устройств, компьютер, тёмная тема">](docs/screenshots/be7000/be7000-clients-desktop-dark.png) |
+| **[Wi-Fi](docs/screenshots/ax3600/README.md#wi-fi)**<br>[<img src="docs/screenshots/ax3600/ax3600-wifi-desktop-light.png" width="420" alt="AX3600 · Сети Wi-Fi, компьютер, светлая тема">](docs/screenshots/ax3600/ax3600-wifi-desktop-light.png) | **[Wi-Fi](docs/screenshots/be7000/README.md#wi-fi)**<br>[<img src="docs/screenshots/be7000/be7000-wifi-desktop-dark.png" width="420" alt="BE7000 · Управление через штатную панель Xiaomi, компьютер, тёмная тема">](docs/screenshots/be7000/be7000-wifi-desktop-dark.png) |
+| **[Интернет и VPN](docs/screenshots/ax3600/README.md#интернет-и-vpn)**<br>[<img src="docs/screenshots/ax3600/ax3600-net-desktop-light.png" width="420" alt="AX3600 · Подключение и сетевые модули, компьютер, светлая тема">](docs/screenshots/ax3600/ax3600-net-desktop-light.png) | **[Интернет и VPN](docs/screenshots/be7000/README.md#интернет-и-vpn)**<br>[<img src="docs/screenshots/be7000/be7000-net-desktop-dark.png" width="420" alt="BE7000 · Маршрут IPv4 и счётчики трафика, компьютер, тёмная тема">](docs/screenshots/be7000/be7000-net-desktop-dark.png) |
+| **[Система](docs/screenshots/ax3600/README.md#система)**<br>[<img src="docs/screenshots/ax3600/ax3600-system-desktop-light.png" width="420" alt="AX3600 · Сведения о роутере и обслуживание, компьютер, светлая тема">](docs/screenshots/ax3600/ax3600-system-desktop-light.png) | **[Система](docs/screenshots/be7000/README.md#система)**<br>[<img src="docs/screenshots/be7000/be7000-system-desktop-dark.png" width="420" alt="BE7000 · Сведения о системе в режиме чтения, компьютер, тёмная тема">](docs/screenshots/be7000/be7000-system-desktop-dark.png) |
+
+### На телефоне · AX3600
+
+| Карточка устройства | Настройка Wi-Fi | Диагностика и баланс |
+|:---:|:---:|:---:|
+| [<img src="docs/screenshots/ax3600/ax3600-clients-info-mobile-dark.png" width="235" alt="AX3600 · Карточка устройства, телефон, тёмная тема">](docs/screenshots/ax3600/ax3600-clients-info-mobile-dark.png) | [<img src="docs/screenshots/ax3600/ax3600-wifi-edit-mobile-light.png" width="235" alt="AX3600 · Изменение имени сети 5 ГГц, телефон, светлая тема">](docs/screenshots/ax3600/ax3600-wifi-edit-mobile-light.png) | [<img src="docs/screenshots/ax3600/ax3600-net-balance-mobile-dark.png" width="235" alt="AX3600 · Проверка с согласия владельца, телефон, тёмная тема">](docs/screenshots/ax3600/ax3600-net-balance-mobile-dark.png) |
+
+[Гостевой доступ и продление](docs/screenshots/ax3600/README.md#wi-fi) · [Диагностика BE7000](docs/screenshots/be7000/README.md#интернет-и-vpn)
+
 ## Посмотреть панель без роутера
 
 Скачайте `Mango-Router-Demo.html` и откройте сохранённый файл в браузере. Кнопки AX3600 и BE7000 переключают демонстрационный профиль. Демо не делает сетевых запросов к устройству. Смена параметров в демо действует до перезагрузки страницы или смены модели. Данные, названия клиентов и скорости вымышлены. В самой прошивке демонстрация открывается по `/mango/?demo=1`.
