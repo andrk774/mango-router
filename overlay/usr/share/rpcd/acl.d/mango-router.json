@@ -1,0 +1,12 @@
+{
+  "mango-router": {
+    "description": "Allow signed-in Mango administrators to discard pending changes and end their session",
+    "write": {
+      "ubus": {
+        "uci": ["rollback", "revert"],
+        "session": ["destroy"],
+        "mango": ["probe", "stay", "issue", "extend", "checkout"]
+      }
+    }
+  }
+}
