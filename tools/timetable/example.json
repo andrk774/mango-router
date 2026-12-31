@@ -1,0 +1,11 @@
+{
+  "offset":180,
+  "access":{"mac":"02:aa:bb:cc:dd:ee","wan":"eth1","begin":16,"end":21},
+  "workshop":{"begin":9,"end":18,"channel":6,"change":1893488400,"call":{"from":1893486600,"until":1893490200}},
+  "route":{"source":"192.168.1.5","table":1001,"work":{"from":1893477600,"until":1893506400}},
+  "classes":{
+    "total":100000,"laptop":"192.168.1.5","server":"192.168.1.6",
+    "day":15000,"night":80000,"begin":22,"end":6,
+    "meeting":{"from":1893486600,"until":1893490200}
+  }
+}

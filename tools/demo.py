@@ -26,8 +26,12 @@ html = re.sub(r'<link rel="manifest".*?>', "", html)
 html = html.replace(
     '<link rel="stylesheet" href="style.css" />', f"<style>{css}</style>"
 )
+html = html.replace(
+    '<link rel="stylesheet" href="planner.css" />',
+    "<style>" + (web / "planner.css").read_text() + "</style>",
+)
 html = re.sub(
-    r'<script src="([a-z]+\.js)"></script>',
+    r'<script src="([a-z-]+\.js)"></script>',
     lambda match: "<script>\n" + (web / match[1]).read_text() + "\n</script>",
     html,
 )

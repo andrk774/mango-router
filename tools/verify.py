@@ -12,6 +12,10 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 out = root / "out"
 ib = Path(sys.argv[1]).resolve()
+variant = sys.argv[2] if len(sys.argv)>2 else "ax3600"
+if variant not in {"ax3600","ax3600-lite"}:
+    raise SystemExit("Invalid profile")
+lite = variant=="ax3600-lite"
 host = ib / "staging_dir/host/bin"
 folder = ib / "bin/targets/qualcommax/ipq807x"
 profile = json.loads((folder / "profiles.json").read_text())["profiles"][
@@ -23,7 +27,7 @@ profile = json.loads((folder / "profiles.json").read_text())["profiles"][
     if i["type"] == "sysupgrade" and "-mango-router-0.1.0-" in i["name"]
 ]
 image = folder / description["name"]
-name = "mango-router-0.1.0-ax3600-sysupgrade.bin"
+name = f"mango-router-0.1.0-{variant}-sysupgrade.bin"
 
 
 def check(condition, message):
@@ -105,14 +109,15 @@ with TemporaryDirectory() as d:
             )
             check(
                 paths.get(path) == ["-rw-r--r--", "0/0"]
-                and run(unsquash, "-cat", squash, path) == source.read_bytes(),
+                and run(unsquash, "-cat", squash, path) == ((root / "build/platform-lite.json").read_bytes()
+                     if lite and source.name=="platform.json" else source.read_bytes()),
                 path,
             )
     manifest = folder / (
         image.name.removesuffix("-squashfs-sysupgrade.bin") + ".manifest"
     )
     packages = {line.split(" - ")[0] for line in manifest.read_text().splitlines()}
-    expected = set((root / "build/ax3600.packages").read_text().split()) | {
+    expected = set((root / f"build/{variant}.packages").read_text().split()) | {
         "rpcd-mod-luci",
         "ath11k-firmware-ipq8074",
         "ipq-wifi-xiaomi_ax3600",
@@ -125,7 +130,23 @@ with TemporaryDirectory() as d:
         packages >= expected,
         f"{len(packages)} packages, missing {sorted(expected - packages)}",
     )
-    shutil.copyfile(meta, out / "ax3600-metadata.json")
-    shutil.copyfile(manifest, out / "ax3600.manifest")
+    if lite:
+        check(not packages.intersection({"luci-app-nlbwmon","nlbwmon"}), "no per-client statistics service")
+    from panel_check import modules
+    from image_policy import read_image, verify_tables
+    endpoints, public = verify_tables(read_image(unsquash, squash), modules, lite=lite)
+    check(endpoints == (12 if lite else 13), f"{endpoints} LuCI destinations including password setup")
+    check(public == 3, "anonymous RPC restricted to login, access and feature checks")
+    if not lite:
+        guide = (root / "docs/AX3600.md").read_bytes()
+        data["mango_bundle"] = {
+            "version":"0.1.0 Preview",
+            "board":"xiaomi_ax3600",
+            "image":digest,
+            "guide":hashlib.sha256(guide).hexdigest(),
+            "manifest":hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        }
+    (out / f"{variant}-metadata.json").write_text(json.dumps(data,indent=2)+"\n")
+    shutil.copyfile(manifest, out / f"{variant}.manifest")
     shutil.copyfile(image, out / name)
     print(image.stat().st_size, name)

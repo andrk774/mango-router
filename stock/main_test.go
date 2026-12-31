@@ -97,3 +97,48 @@ func TestHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteMetricsAndNeighborProof(t *testing.T) {
+	p := fixture()
+	fs := p.files.(fstest.MapFS)
+	fs["proc/net/arp"] = &fstest.MapFile{Data: []byte("192.168.1.2 0x1 0x2 02:aa:bb:cc:00:01 * br-lan\n")}
+	fs["proc/self/status"] = &fstest.MapFile{Data: []byte("VmHWM: 434 kB\n")}
+	s, e := p.snapshot("1.1.22")
+	if e != nil || len(s.Routes) != 2 || s.Routes[1].Metric != 5 || s.Peak != 434*1024 || s.Devices[0].Network != "br-lan" {
+		t.Fatal(e, s)
+	}
+	fs["proc/net/arp"] = &fstest.MapFile{Data: []byte("192.168.1.2 0x1 0x2 02:aa:bb:cc:00:02 * br-lan\n")}
+	s, e = p.snapshot("1.1.22")
+	if e != nil || s.Devices[0].Network != "" {
+		t.Fatal("ARP mismatch", e)
+	}
+}
+func TestROMVariants(t *testing.T) {
+	for _, sample := range []struct {
+		text  string
+		valid bool
+	}{
+		{"HARDWARE=RC06\nROM_VERSION=2.1.45\n", true},
+		{"HARDWARE='RC06'\nCHANGED_KEY=1.2.3\n", false},
+		{"HARDWARE=OTHER\nROM=1.2.3\n", false},
+	} {
+		p := fixture()
+		p.files.(fstest.MapFS)["etc/config/xiaoqiang"] = &fstest.MapFile{Data: []byte(sample.text)}
+		_, e := p.check()
+		if (e == nil) != sample.valid {
+			t.Fatal(sample, e)
+		}
+	}
+}
+
+func TestMandatoryFields(t *testing.T) {
+	for _, test := range [][3]string{{"proc/net/route", "Metric", "Metric"}, {"proc/net/dev", "Receive", "Receive"}, {"proc/net/dev", "Transmit", "Transmit"}, {"proc/meminfo", "MemAvailable", "MemAvailable"}, {"proc/meminfo", "MemTotal", "MemTotal"}, {"proc/uptime", "987.20", "uptime"}} {
+		probe := fixture()
+		file := probe.files.(fstest.MapFS)[test[0]]
+		file.Data = []byte(strings.ReplaceAll(string(file.Data), test[1], "unknown"))
+		_, err := probe.check()
+		if err == nil || !strings.Contains(err.Error(), test[2]) {
+			t.Errorf("%s expected, got %v", test[2], err)
+		}
+	}
+}

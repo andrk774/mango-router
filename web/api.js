@@ -12,9 +12,9 @@ function radios(config, status) {
     if (
       ap[".type"] !== "wifi-iface" ||
       ap.mode !== "ap" ||
-      ap.ifname === "mgstay" ||
-      (Array.isArray(ap.network) ? ap.network : String(ap.network).split(/\s+/)).includes("mguest") ||
-      ap.wpa_psk_file === "/var/run/mango-stay.psk" ||
+      ["mgstay","mgstay2"].includes(ap.ifname) ||
+      (Array.isArray(ap.network) ? ap.network : String(ap.network).split(/\s+/)).some(n=>n==="mguest"||n==="mguest2") ||
+      ["/var/run/mango-stay.psk","/var/run/mango-stay2.psk"].includes(ap.wpa_psk_file) ||
       dev?.[".type"] !== "wifi-device" ||
       !ifname(id) ||
       !ifname(ap.device)
@@ -27,7 +27,9 @@ function radios(config, status) {
         o[".type"] === "wifi-iface" &&
         o.disabled !== "1",
     );
+    const port = status?.[ap.device]?.interfaces?.find?.(x => x.section === id)?.ifname;
     rows.push({
+      port: typeof port === "string" && /^[a-zA-Z0-9_.-]{1,15}$/.test(port) ? port : null,
       id,
       device: ap.device,
       ssid: ap.ssid ?? "",
@@ -162,13 +164,16 @@ class OpenWrt {
         if (err instanceof AuthError) throw err;
         return null;
       });
-    const [info, net, leases, wireless, wstatus, firewall] = await Promise.all([
+    const [info, net, leases, wireless, wstatus, firewall, extra, dhcp, routing] = await Promise.all([
       this.rpc("system", "info"),
       this.rpc("network.interface", "dump"),
       previous ? null : optional(this.rpc("luci-rpc", "getDHCPLeases")),
       previous ? null : optional(this.config("wireless")),
       previous ? null : optional(this.rpc("luci-rpc", "getWirelessDevices")),
       previous ? null : optional(this.config("firewall")),
+      previous ? null : optional(this.rpc("mango","telemetry")),
+      previous ? null : optional(this.config("dhcp")),
+      previous ? null : optional(this.config("pbr")),
     ]);
     const interfaces = net.interface || [];
     const w =
@@ -187,6 +192,21 @@ class OpenWrt {
       (await optional(
         this.rpc("network.device", "status", { name: w.l3_device }),
       ));
+    const lan=interfaces.find(i=>i.interface==="lan")?.["ipv4-address"]?.[0];
+    const external=interfaces.filter(i=>i.up&&i.route?.some(r=>r.mask===0&&r.target==="0.0.0.0")&&i.interface!=="lan");
+    const profileNet=previous?.profileNet||{
+      lan:lan?lan.address+"/"+lan.mask:null,router:lan?.address,
+      external:external.map(i=>i.l3_device).filter(Boolean),
+      guestBridges:interfaces.filter(i=>i.up&&["mguest","mguest2"].includes(i.interface)&&i.l3_device==="br-"+i.interface).map(i=>i.l3_device),
+      externalNames:external.map(i=>i.interface),
+      tunnels:interfaces.filter(i=>i.proto==="wireguard").map(i=>i.interface),
+      offload:!firewall||Object.values(firewall).some(r=>r.flow_offloading==="1"||r.flow_offloading_hw==="1")
+    };
+    const channels=[...new Set([w?.l3_device,...profileNet.external])].filter(name=>typeof name==="string"&&/^[a-zA-Z0-9._-]{1,15}$/.test(name)).slice(0,4);
+    const meters=previous?.meters||await Promise.all(channels.map(async name=>{
+      const data = name===w?.l3_device?dev:await optional(this.rpc("network.device","status",{name}));
+      return {name,rx:data?.statistics?.rx_bytes,tx:data?.statistics?.tx_bytes};
+    }));
     const mem = info.memory,
       blocked = firewall ? [] : null;
     for (const [name, item] of Object.entries(firewall || {})) {
@@ -220,13 +240,22 @@ class OpenWrt {
         rx: dev?.statistics?.rx_bytes,
         tx: dev?.statistics?.tx_bytes,
       },
+      prefixes:interfaces.flatMap(item=>(item["ipv6-prefix"]||[]).filter(v=>typeof v.address==="string"&&Number.isFinite(v.valid)).map(v=>({label:v.address+"/"+v.mask,until:Date.now()+1000*v.valid}))),
+      portSpeed:Number.isFinite(dev?.speed)?dev.speed:null,
+      dualStack: ["wan","wan6"].map(id => interfaces.find(i=>i.interface===id)?.up),
+      profileNet,meters,routing:previous?previous.routing:Accounting.routing(routing),
+      telemetry: previous?previous.telemetry:extra,
+      reservations: previous?previous.reservations:Telemetry.reservations(dhcp),
       devices: previous
         ? previous.devices
-        : (leases?.dhcp_leases?.map((d) => ({
+        : Telemetry.merge((leases?.dhcp_leases?.map((d) => ({
             name: d.hostname || "Без имени",
             ip: d.ipaddr,
+            // luci-rpc getDHCPLeases reports the remaining lifetime in seconds.
+            expiry: Number.isSafeInteger(d.expires) && d.expires >= 0
+              ? Date.now() + d.expires * 1000 : null,
             mac: String(d.macaddr || "").toUpperCase(),
-          })) ?? null),
+          })) ?? null),extra),
       wifi: previous
         ? previous.wifi
         : wireless
@@ -262,6 +291,19 @@ class OpenWrt {
       this.pending = false;
       throw err;
     }
+  }
+  async joinNames(rows,ssid) {
+    if(rows.length!==2||rows[0].id===rows[1].id||!rows.some(x=>x.band==="2g")||!rows.some(x=>x.band==="5g"))throw Error("Нужны две разные точки доступа");
+    for(const row of rows)validateWifi(row,ssid,"",row.enabled);
+    return this.apply("wireless",async()=>{
+      const fresh=radios(await this.config("wireless"));
+      for(const row of rows){
+        const found=fresh.find(r=>r.id===row.id);
+        if(!found||["ssid","device","enabled","shared","encryption","band"].some(k=>row[k]!==found[k]))
+          throw Error("Настройки изменились. Обновите панель.");
+      }
+      for(const row of rows)await this.rpc("uci","set",{config:"wireless",section:row.id,values:{ssid}});
+    });
   }
   async setWifi(row, ssid, key, enabled) {
     validateWifi(row, ssid, key, enabled);
@@ -380,6 +422,9 @@ class Demo {
         rx: 8654000000,
         tx: 2341000000,
       },
+      portSpeed:stock?null:1000,
+      prefixes:stock?[]:[{label:"2001:db8:abcd::/56",until:Date.now()+86400000}],
+      routes:stock?[{name:"eth1",metric:5},{name:"br-wan",metric:20}]:[],
       devices: [
         "MacBook Pro",
         "iPhone 15 Pro",
@@ -391,7 +436,9 @@ class Demo {
         "Lenovo Laptop",
       ].map((name, i) => ({
         name,
+        network: "wifi" + (i % 2),
         ip: "192.168.1." + (21 + i),
+        expiry: stock ? null : Date.now() + (i + 1) * 3600000,
         mac: "02:AC:F1:29:0B:0" + i,
       })),
       wifi: stock
@@ -418,6 +465,12 @@ class Demo {
         route: true,
         balance: args.consent ? { observed: now, kopecks: 25030 } : null,
       };
+    if(args.room==="B"){
+      this.alternate ||= new Demo(false);
+      const value=await this.alternate.local(action,{...args,room:""});
+      if(action==="issue"&&value.key)this.startedB=Date.now();
+      return {...value,room:"B",limit:2,connected:this.alternate.lease?.until?2:0,bytes:this.startedB?Math.floor((Date.now()-this.startedB)*4000):null};
+    }
     if (!this.lease || (this.lease.until && now >= this.lease.until))
       this.lease = { revision: crypto.randomUUID(), until: 0 };
     if (action === "stay") return { ...this.lease };
@@ -454,10 +507,23 @@ class Demo {
   async snapshot() {
     const s = structuredClone(this.state),
       dt = (Date.now() - this.start) / 1000;
+    if(!this.stock){
+      s.profileNet={lan:"192.168.1.0/24",router:"192.168.1.1",external:["eth1","wwan0"],guestBridges:["br-mguest","br-mguest2"],externalNames:["wan","wwan"],tunnels:["wg-home"],offload:false};
+      s.telemetry=Telemetry.demoSample(dt,s.devices);
+      s.meters=[{name:"eth1",rx:Math.floor(s.wan.rx+dt*7e6),tx:Math.floor(s.wan.tx+dt*2e6)},{name:"wwan0",rx:Math.floor(dt*1e6),tx:Math.floor(dt*75e3)}];
+      s.routing={enabled:true,rules:[{ip:s.devices[0].ip,via:"wg-home"}]};
+      s.devices=Telemetry.merge(s.devices,s.telemetry);
+      s.reservations=s.reservations||[];
+    }
     s.uptime += dt;
     s.wan.rx += dt * 7e6;
     s.wan.tx += dt * 2e6;
     return s;
+  }
+  async joinNames(rows,ssid) {
+    for(const row of rows)validateWifi(row,ssid,"",row.enabled);
+    this.before=structuredClone(this.state);
+    for(const row of rows)this.state.wifi.find(w=>w.id===row.id).ssid=ssid;
   }
   async setWifi(row, ssid, key, enabled) {
     validateWifi(row, ssid, key, enabled);

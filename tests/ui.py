@@ -1,6 +1,7 @@
 """Browser checks. All router responses in this file are test fixtures."""
 
 import mimetypes
+import json
 import os
 from pathlib import Path
 from urllib.parse import urlparse
@@ -29,6 +30,7 @@ wifi = {
 class Fixture:
     def __init__(self):
         self.calls = []
+        self.expired = False
         self.wrong = self.stock = self.conflict = self.broken = False
 
     def rpc(self, obj, method, args):
@@ -78,7 +80,9 @@ class Fixture:
             assert args["name"] == "eth1"
             return [0, {"statistics": {"rx_bytes": 1234567890, "tx_bytes": 43210}}]
         if obj == "luci-rpc" and method == "getWirelessDevices":
-            return [0, {"radio0": {"up": False}}]
+            return [0, {"radio0": {"up": False,"interfaces":[{"section":"default_radio0","ifname":"phy0-ap0"}]}}]
+        if obj == "hostapd.phy0-ap0" and method == "get_clients":
+            return [0, {"clients":{mac.lower():{"assoc":True},"F0:34:44:55:66:77":{"assoc":False}}}]
         if obj == "luci-rpc":
             return [
                 0,
@@ -93,6 +97,8 @@ class Fixture:
                 },
             ]
         if obj == "mango":
+            if method == "telemetry":
+                return [0, {"neighbors": [{"ip": "192.168.1.4", "mac": mac.upper()}]}]
             if method == "probe":
                 return [0, {"route": True, "gateway": False}]
             assert method == "stay"
@@ -126,6 +132,8 @@ class Fixture:
             }
             return route.fulfill(json=response)
         if self.stock and path == "/api/status":
+            if self.expired:
+                return route.fulfill(status=401)
             assert req.headers.get("authorization") == "Bearer " + secret
             return route.fulfill(
                 json={
@@ -159,7 +167,7 @@ class Fixture:
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(
-        executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium")
+        executable_path=os.getenv("CHROMIUM") or ("/usr/bin/chromium" if Path("/usr/bin/chromium").exists() else None)
     )
     page = browser.new_page(service_workers="block", accept_downloads=True)
     page.set_default_timeout(3500)
@@ -206,7 +214,77 @@ with sync_playwright() as pw:
             action(section)
             check_overflow()
     page.set_viewport_size({"width": 320, "height": 700})
+    action("freeze")
+    action("units")
+    assert "МБ/с" in page.locator(".rates").inner_text()
+    action("history")
+    visible("table td")
+    action("close")
+    action("units")
+    action("freeze")
+    action("traffic")
+    assert "покрытие 100" in page.inner_text("#analysis")
+    page.fill("#trafficTools [name=top]","1")
+    page.click("#trafficTools button")
+    assert "выше шкалы" in page.inner_text(".graph")
+    assert page.evaluate("""() => {
+        const a=summarize([{t:1000,r:[8,2],duration:1000},{t:2000,r:null},{t:3000,r:[16,6],duration:1000}],500,3000);
+        return a.coverage===0.6 && a.mb[0]===2.5 && a.avg[0]===20/1.5;
+    }""")
+    action("edit")
+    assert "MacBook Pro" in page.locator("#affected").inner_text()
+    assert "iPhone" not in page.locator("#affected").inner_text()
+    page.fill("[name=ssid]", " А🐈")
+    assert "7 из 32 байт" in page.locator("#countSsid").inner_text()
+    assert "пробелы" in page.locator("#countSsid").inner_text()
+    action("close")
+    action("clients")
+    page.fill("#search", "0b01")
+    assert page.locator(".client").count() == 1
+    action("details")
+    page.fill("#household [name=nickname]", "<img> Телефон")
+    page.fill("#household [name=room]","Кухня")
+    page.check("#household [name=pinClient]")
+    page.select_option("#household [name=linked]","02:AC:F1:29:0B:00")
+    page.click("#household button")
+    assert "Кухня" in page.inner_text(".clients")
+    assert page.locator(".pair img").count()==0
+    assert page.evaluate("household.notes.get('02:AC:F1:29:0B:00').linked.endsWith(':01')")
+    action("refresh")
+    visible(".pair")
+    page.fill("#search","")
+    action("unseen")
+    assert not page.locator(".client").count()
+    action("unseen")
     action("net")
+    action("incident")
+    check_overflow()
+    with page.expect_download() as incident:
+        page.click("#incident button")
+    raw=incident.value.path().read_text()
+    assert raw==page.text_content("#incidentFile")
+    assert "MacBook" not in raw and "192.168" not in raw
+    example=json.loads(raw)
+    assert example["events"] and example["rates"]
+    example["events"][0]["ms"]=-1
+    page.set_input_files("#compareWan",dict(name="incident.json",mimeType="application/json",buffer=json.dumps(example).encode()))
+    page.wait_for_selector('#readWan:has-text("Отклонено записей · 1")')
+    action("close")
+    action("report")
+    check_overflow()
+    with page.expect_download() as saved:
+        page.click("#saveReport")
+    assert saved.value.suggested_filename == "router-report.json"
+    body = json.loads(saved.value.path().read_text())
+    if os.environ.get("ROUTER_TEST_REPORT"):
+        Path(os.environ["ROUTER_TEST_REPORT"]).write_text(json.dumps(body))
+    assert body == json.loads(page.locator("#modal pre").inner_text())
+    assert body.keys() == {"model","wan","client_count","uptime_minutes","schema","memory_percent"}
+    assert body["schema"] == "mango-router-report-v1" and body["client_count"] == 8
+    assert page.evaluate("supportReport({ramTotal:0,ssid:'secret'}, true)") == {
+        "schema":"mango-router-report-v1","model":"BE7000","wan":"unknown",
+        "uptime_minutes":None,"memory_percent":None,"client_count":None}
+    action("close")
     action("probe")
     assert not page.locator("[name=consent]").is_checked()
     page.click("#diagnose button")
@@ -250,6 +328,21 @@ with sync_playwright() as pw:
     print("PASS cancelled consent, future and invalid billing samples")
     action("wifi")
     action("stay")
+    assert page.evaluate("""() => {
+      const z="Europe/Berlin",d=Date.parse("2026-03-28T12:00:00Z");
+      return propertyCheckout(d,z,1,12)===Date.parse("2026-03-29T10:00:00Z")
+        &&propertyCheckout(d,z,1,2)===null&&propertyCheckout(Date.parse("2026-10-24T12:00Z"),z,1,2)===null;
+    }""")
+    page.click("#stayForm summary")
+    page.select_option("#stayForm [name=zone]","Europe/Berlin")
+    assert "Europe/Berlin" in page.inner_text("#propertyPreview")
+    page.evaluate("""() => {
+      document.querySelector("#stayForm [name=until]").value=propertyTime(Date.now()+1800000,Intl.DateTimeFormat().resolvedOptions().timeZone);
+    }""")
+    page.once("dialog",lambda d: d.dismiss())
+    page.click("#stayForm button")
+    assert not page.locator("#stayKey").count()
+    page.select_option("#stayForm [name=zone]","Asia/Tokyo")
     page.click("#stayForm button")
     first_key = page.locator("#stayKey").inner_text()
     assert len(first_key) == 32
@@ -353,6 +446,16 @@ with sync_playwright() as pw:
     assert not page.locator("#stayForm").count()
     action("close")
     action("home")
+    action("system")
+    page.click("#restoreLab")
+    with page.expect_download() as card:
+        page.click("#printRoute")
+    html = card.value.path().read_text()
+    assert origin in html and secret not in html and "443" in html and "LAN" in html
+    action("close")
+    action("home")
+    page.evaluate("""()=>{last={...state.wan,t:Date.now()-3000};window.dispatchEvent(new Event('resume'));updateSamples()}""")
+    assert page.evaluate("last!==null && !samples.at(-1)?.r")
     print("PASS billing unavailable, isolated network missing, authenticated RPC")
     assert "75 %" in page.locator(".meters").inner_text()
     assert page.locator(".device img").count() == 0
@@ -366,6 +469,8 @@ with sync_playwright() as pw:
         is False
     )
     action("edit")
+    page.wait_for_selector('#affected:has-text("1 устр.")')
+    assert "<img" in page.inner_text("#affected") and page.locator("#affected img").count()==0
     page.check("[name=enabled]")
     page.click("#edit button")
     visible("#edit [role=alert]")
@@ -406,8 +511,11 @@ with sync_playwright() as pw:
     settled()
     idx = next(i for i, c in enumerate(fix.calls) if c[1] == "rollback")
     assert fix.calls[idx + 1] == ("uci", "revert", {"config": "firewall"})
-    action("logout")
+    page.evaluate("()=>{const apply=backend.apply.bind(backend);backend.apply=async(...a)=>{await apply(...a);backend.deadline=Date.now()-1}}")
+    edit()
     visible("#login")
+    assert origin in page.inner_text("#login [role=alert]")
+    assert "ответила" in page.inner_text("#login [role=alert]")
     assert fix.calls[-1][1] == "destroy"
     print(
         "PASS simulated OpenWrt, auth, board guard, XSS, memory, password, staging conflict, revert, timed apply, confirm, firewall and rollback"
@@ -429,6 +537,14 @@ with sync_playwright() as pw:
     for section in ["wifi", "net", "system"]:
         action(section)
         assert not page.locator('a[href*="luci"]').count()
+    fix.expired=True
+    page.evaluate("()=>refresh()")
+    visible("#login")
+    assert not page.input_value("input[name=secret]")
+    assert not page.evaluate("JSON.stringify([backend,localStorage,sessionStorage]).includes('synthetic')")
+    fix.expired=False
+    login()
+    visible(".graph")
     action("logout")
     visible("#login")
     assert not errors, errors

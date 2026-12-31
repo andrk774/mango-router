@@ -212,3 +212,26 @@ func TestFailedCommitRevokesAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestSeparateRooms(t *testing.T) {
+	a, b := router{}, router{second: true}
+	config := "interface=mgstay\nbridge=br-mguest\nap_isolate=1\nwpa=2\nwpa_psk_file=" + psk + "\nwpa_key_mgmt=WPA-PSK\nmax_num_sta=3\n"
+	cfg := config + "bss=mgstay2\nbridge=br-mguest2\nap_isolate=1\nwpa=2\nwpa_psk_file=" + b.keyFile() + "\nwpa_key_mgmt=WPA-PSK\nmax_num_sta=5\n"
+	if !a.bssOK(cfg) || !b.bssOK(cfg) || a.capacityOf(cfg) != 3 || b.capacityOf(cfg) != 5 {
+		t.Fatal("BSS mixing")
+	}
+	if b.bssOK(config) || a.bssOK(strings.ReplaceAll(cfg, b.keyFile(), psk)) {
+		t.Fatal("shared key")
+	}
+	if a.root() == b.root() || a.radio() == b.radio() || a.bridge() == b.bridge() {
+		t.Fatal("alias")
+	}
+	revoke, e := b.gateRules("", 0)
+	if e != nil || revoke != "flush set inet fw4 mango_wan2\n" {
+		t.Fatal(revoke)
+	}
+	grant, e := a.gateRules("wan", 100)
+	if e != nil || strings.Contains(grant, "mango_wan2") {
+		t.Fatal(grant)
+	}
+}

@@ -119,7 +119,7 @@ const stayErrors = {
 };
 // Keep an open credential card in sync with expiry and other administrators.
 // A late reply never replaces a new dialog or overwrites an edited date.
-function monitorStay(title, revision, until) {
+function monitorStay(title, revision, until,room) {
   const session = generation;
   const status = $("#stayStatus");
   const current = () => session === generation && modal.open && status.isConnected;
@@ -131,7 +131,7 @@ function monitorStay(title, revision, until) {
     if (!current()) return;
     if (remaining() <= 0) return invalidate();
     try {
-      const latest = await backend.local("stay", {}, current);
+      const latest = await backend.local("stay", room?{room}:{}, current);
       if (!current()) return;
       if (latest.problem || latest.revision !== revision || latest.until !== until)
         return invalidate();
@@ -150,10 +150,15 @@ function monitorStay(title, revision, until) {
 }
 
 function openStay(action = "stay", params = {}) {
-  const title = "Mango-Guest";
+  const room=params.room||"";
+  const title = room?"Mango-Guest-2 · B":"Mango-Guest";
   localDialog(title, async (current) => {
     const info = await backend.local(action, params, current);
     return () => {
+      if(room&&info.room!==room){
+        show(title,'<p role="alert">Нужна прошивка с отдельной изолированной точкой B. Действия недоступны.</p>');
+        return;
+      }
       const active = Number.isSafeInteger(info.until) && info.until > 0;
       if (
         info.problem &&
@@ -182,6 +187,7 @@ function openStay(action = "stay", params = {}) {
         `
         ${info.key ? `<p>Передайте пароль гостю. Он показывается один раз.</p><code id="stayKey">${esc(info.key)}</code>` : ""}
         ${info.problem ? `<p role="alert">${esc(stayErrors[info.problem])}</p>` : ""}
+        ${Number.isInteger(info.limit)&&Number.isInteger(info.connected)&&info.limit>0?'<p id="capacity">Подключено '+info.connected+" из "+info.limit+(info.connected>=info.limit?". Достигнут лимит точки, следующее устройство не сможет подключиться.":"")+"</p>":""}
         <p id="stayStatus">${
           active
             ? "Выезд по брони · " +
@@ -201,7 +207,17 @@ function openStay(action = "stay", params = {}) {
         }
         ${active ? '<div class="actions"><button id="checkout">Завершить проживание</button></div>' : ""}`,
       );
+      if(!room)GuestDesk.bind(info,action);
+      else if(active){
+        const total=document.createElement("p");
+        total.id="secondBytes";
+        total.textContent=Number.isSafeInteger(info.bytes)&&info.bytes>=0
+          ? "Трафик br-mguest2 с выдачи · "+fmt(info.bytes/1048576,2)+" МиБ, оба направления"
+          : "Объём брони B недоступен. Откройте карточку заново для повторного замера.";
+        modal.append(total);
+      }
       const revision = info.revision;
+      if ($("#stayForm")) bindCheckout($("#stayForm"),info);
       if ($("#stayForm"))
         $("#stayForm").onsubmit = (e) => {
           e.preventDefault();
@@ -209,13 +225,15 @@ function openStay(action = "stay", params = {}) {
           const now = Date.now() / 1000;
           if (
             !Number.isSafeInteger(until) ||
+            propertyTime(until*1000,Intl.DateTimeFormat().resolvedOptions().timeZone)!==e.target.elements.until.value ||
             until <= Math.max(now + 30, info.until) ||
             until > now + 28 * 86400
           ) {
             errMsg(Error(stayErrors.date));
             return;
           }
-          openStay(active ? "extend" : "issue", { revision, until });
+          if(until-now<3600 && !confirm("До отключения гостевого Wi-Fi меньше часа. Подтверждаете время выезда?"))return;
+          openStay(active ? "extend" : "issue", { revision, until, ...(room?{room}:{}) });
         };
       if (active) {
         $("#checkout").onclick = () => {
@@ -223,10 +241,53 @@ function openStay(action = "stay", params = {}) {
             title,
             '<p>Отключить всех гостей этой брони и отозвать пароль?</p><button id="revoke" class="primary">Отозвать доступ</button>',
           );
-          $("#revoke").onclick = () => openStay("checkout", { revision });
+          $("#revoke").onclick = () => openStay("checkout", { revision, ...(room?{room}:{}) });
         };
-        monitorStay(title, revision, info.until);
+        monitorStay(title, revision, info.until,room);
       }
     };
   });
+}
+
+// Calendar days in the property's time zone may have 23 or 25 hours.
+function propertyTime(instant,zone) {
+  const parts=new Intl.DateTimeFormat("en-GB",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",
+    hourCycle:"h23",hour:"2-digit",minute:"2-digit"}).formatToParts(new Date(instant));
+  const fields=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+  return `${fields.year}-${fields.month}-${fields.day}T${fields.hour}:${fields.minute}`;
+}
+function propertyCheckout(base,zone,nights,hour) {
+  if(!Number.isInteger(nights)||nights<1||nights>28||!Number.isInteger(hour)||hour<0||hour>23)return null;
+  const day=propertyTime(base,zone).slice(0,10);
+  const desired=Date.parse(day+"T00:00:00Z")+86400000*nights+hour*3600000;
+  const offsets=new Set([-1,0,1].map(i=>{
+    const at=desired+i*86400000;
+    return Date.parse(propertyTime(at,zone)+"Z")-at;
+  }));
+  const choices=[...offsets].map(offset=>desired-offset)
+    .filter(at=>Date.parse(propertyTime(at,zone)+"Z")===desired);
+  return choices.length===1?choices[0]:null;
+}
+function bindCheckout(form,info){
+  const phone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zones=[...new Set([phone,"UTC",...(Intl.supportedValuesOf?.("timeZone")||["Europe/Moscow","Asia/Yekaterinburg"])])];
+  const f=form.elements;
+  form.insertAdjacentHTML("afterbegin",`<details><summary>Выезд по времени объекта</summary>
+  <label>Часовой пояс<select name="zone">${zones.map(zone=>`<option>${esc(zone)}</option>`).join("")}</select></label>
+  <label>Ночей от сегодня или после текущей брони<input name="nights" type="number" min="1" max="28" value="1"></label>
+  <label>Час выезда (0–23)<input name="hour" type="number" min="0" max="23" value="12"></label>
+  <small>Выбор пояса, ночей или часа подставляет рассчитанное время в поле телефона ниже. При неоднозначном времени выберите другой час.</small>
+  </details><p id="propertyPreview"></p>`);
+  const update=()=>{
+    const t=Date.parse(f.until.value);
+    $("#propertyPreview").textContent=Number.isFinite(t)?`На объекте (${f.zone.value}) · ${propertyTime(t,f.zone.value).replace("T"," ")}. По телефону · ${propertyTime(t,phone).replace("T"," ")}`:"Уточните час выезда.";
+  };
+  f.until.oninput=update;
+  for(const input of [f.zone,f.nights,f.hour])input.onchange=()=>{
+    const t=propertyCheckout(Math.max(Date.now(),info.until*1000),f.zone.value,f.nights.valueAsNumber,f.hour.valueAsNumber);
+    f.until.value=t===null?"":propertyTime(t,phone);
+    if(t!==null&&Date.parse(f.until.value)!==t)f.until.value="";
+    update();
+  };
+  update();
 }

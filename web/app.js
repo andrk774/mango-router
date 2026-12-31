@@ -58,7 +58,7 @@ let platform,
   failure = "",
   idle = Date.now(),
   generation = 0,
-  lastFull = 0;
+  lastFull = 0, lastSuccess = 0, rateFactor = 1, frozen = null, slowPoll = false;
 let dark = false;
 try {
   dark = localStorage.getItem("mango-theme") === "dark";
@@ -108,6 +108,121 @@ function renderRouter() {
  ${[168, 189].map((x) => `<ellipse cx="${x}" cy="133" rx="11" ry="9" fill="url(#halo)" opacity=".45"/><rect x="${x - 1}" y="130" rx="1" width="2" height="6" fill="#60eeff"/>`).join("")}
  </svg>`;
 }
+// No MAC, address or chosen name leaves the current tab.
+const household = {
+  notes:new Map(), compare:new Set(), known:null, onlyNew:false,
+  reset(){this.notes.clear();this.compare.clear();this.known=null;this.onlyNew=false;},
+  observe(devs){
+    if(!this.known && Array.isArray(devs))this.known=new Set(devs.map(d=>d.mac));
+  },
+  summary(){
+    const entries=devices(), groups=new Map(),address=new Map();
+    const unseen=entries.filter(d=>d.ip&&validMac(d.mac)&&this.known&&!this.known.has(d.mac));
+    for(const d of entries){
+      const note=this.notes.get(d.mac);
+      if(note?.room){
+        if(!groups.has(note.room))groups.set(note.room,[]);
+        groups.get(note.room).push(note.name||d.name);
+      }
+      if(d.ip){
+        if(!address.has(d.ip))address.set(d.ip,new Set());
+        address.get(d.ip).add(d.mac);
+      }
+    }
+    const pinned=[...this.compare].map(mac=>{
+      const d=entries.find(x=>x.mac===mac);
+      return `<div><b>${esc(this.notes.get(mac)?.name||d?.name||"Нет записи")}</b><br>${esc(mac)}<br>${esc(d?.ip||"IP неизвестен")}<br>${state.blocked?.includes(mac)?"WAN запрещён":"Статус по DHCP"}</div>`;
+    });
+    return `<div class="seg" style="display:flex;flex-wrap:wrap"><button data-action="unseen" aria-pressed="${this.onlyNew}">Новые с начала сеанса · ${unseen.length}</button>
+    <button data-action="known" ${unseen.length?"":"disabled"}>Все знакомы</button>${pinned.length?'<button data-action="unpin">Снять сравнение</button>':""}</div>
+    ${pinned.length?`<div class="pair">${pinned.join("")}</div>`:""}
+    ${[...address].filter(([,macs])=>macs.size>1).map(([ip,macs])=>`<p class="warning">Проверьте совпадение IP · ${esc(ip)} · ${esc([...macs].join(", "))}</p>`).join("")}
+    ${[...groups].map(([room,items])=>`<p><b>${esc(room)}</b> · ${esc(items.join(", "))}</p>`).join("")}`;
+  },
+  editor(d){
+    if(!validMac(d.mac))return;
+    const note=this.notes.get(d.mac)||{};
+    modal.insertAdjacentHTML("beforeend",`<form id="household">
+      <p>Пометки действуют до выхода из этой вкладки. Правила доступа устанавливаются на каждый MAC отдельно.</p>
+      ${stock?"":`<label>Домашнее имя<input name="nickname" maxlength="48" value="${esc(note.name||"")}"></label>
+        <label>Комната<input name="room" maxlength="48" value="${esc(note.room||"")}"></label>
+        <label>Связать с другим адресом устройства<select name="linked"><option value="">Без связи</option>
+        ${[...new Set([...devices().map(x=>x.mac),note.linked])].filter(m=>validMac(m)&&m!==d.mac).map(m=>`<option ${m===note.linked?"selected":""}>${esc(m)}</option>`).join("")}</select></label>`}
+      <label><input name="pinClient" type="checkbox" ${this.compare.has(d.mac)?"checked":""}> Сравнить на вкладке устройств (до двух)</label>
+      <p role="alert"></p><button>Сохранить и отметить знакомым</button></form>`);
+    if(!stock&&this.known?.has(d.mac)){
+      modal.insertAdjacentHTML("beforeend",'<button id="rmClient">Убрать из знакомых и удалить пометки</button><p role="status" id="routeWarning"></p>');
+      $("#rmClient").onclick=()=>{
+        if(note.linked)this.notes.set(note.linked,{...this.notes.get(note.linked),linked:""});
+        this.known.delete(d.mac);this.notes.delete(d.mac);this.compare.delete(d.mac);
+        $("#household").remove();$("#rmClient").remove();
+        const uses=state.routing?.rules?.filter(x=>x.ip===d.ip)||[];
+        $("#routeWarning").textContent="Локальные отметки удалены. "+(uses.length?"Проверьте оставшиеся назначения PBR · "+uses.map(x=>x.via).join(", ")+". Они продолжат действовать для этого IP.":"Правила маршрутизации не менялись. Сверьте оставшиеся назначения PBR в LuCI.");
+        render();
+      }
+    }
+    $("#household").onsubmit=e=>{
+      e.preventDefault();
+      const f=e.target.elements;
+      if(f.pinClient.checked&&!this.compare.has(d.mac)&&this.compare.size>=2){
+        e.target.querySelector("[role=alert]").textContent="Уберите один адрес из сравнения.";return;
+      }
+      if(!stock){
+        const other=f.linked.value;
+        if(other&&this.notes.get(other)?.linked&&this.notes.get(other).linked!==d.mac){
+          e.target.querySelector("[role=alert]").textContent="Адрес уже связан. Сначала удалите прежнюю связь.";return;
+        }
+        if(note.linked)this.notes.set(note.linked,{...this.notes.get(note.linked),linked:""});
+        if(other)this.notes.set(other,{...this.notes.get(other),linked:d.mac});
+        this.notes.set(d.mac,{name:f.nickname.value.trim(),room:f.room.value.trim(),linked:other});
+      }
+      this.known?.add(d.mac);
+      if(f.pinClient.checked)this.compare.add(d.mac);else this.compare.delete(d.mac);
+      modal.close();render();
+    };
+  }
+};
+let fixedMbps=0;
+// Rates describe the interval ending at t. Never interpolate through a lost sample.
+function summarize(series,from,to){
+  const total=[0,0],speeds=[];
+  let ms=0;
+  for(const p of series){
+    if(!p.r||!p.duration)continue;
+    const dt=Math.min(to,p.t)-Math.max(from,p.t-p.duration);
+    if(dt<=0)continue;
+    ms+=dt;
+    speeds.push(p.r[0]);
+    for(const j of [0,1])total[j]+=p.r[j]*dt;
+  }
+  return {ms,coverage:ms/(to-from),mb:total.map(v=>v/8000),avg:ms?total.map(v=>v/ms):null,speeds};
+}
+function trafficTools(){
+  const series=(frozen||samples).slice();
+  const end=series.at(-1)?.t||Date.now();
+  show("Нагрузка на WAN",`<p>Последние ${minutes} мин. Объём в десятичных МБ только за измеренные интервалы. Диапазоны задаются в секундах до последнего замера.</p>
+    <form id="trafficTools">
+    ${[["a","Начало A",minutes*60],["b","Конец A",minutes*30],["c","Начало Б",minutes*30],["d","Конец Б",0]].map(([k,label,v])=>`<label>${label}<input name="${k}" type="number" min="0" max="${minutes*60}" required value="${v}"></label>`).join("")}
+    <label>Размер файла, МБ<input name="mb" type="number" value="100" min="0.01" max="100000000" step="any" required></label>
+    <label>Верх графика в Мбит/с (0 — авто)<input name="top" type="number" value="${fixedMbps}" min="0" max="1000000" step=".01" required></label>
+    <div id="analysis" role="status"></div><button class="primary">Сохранить масштаб</button></form>`);
+  const form=$("#trafficTools");
+  const draw=()=>{
+    const f=form.elements;
+    const rows=[[f.a,f.b],[f.c,f.d]].map(([start,stop],i)=>{
+      if(+start.value<=+stop.value)return "Начало должно быть раньше конца.";
+      const r=summarize(series,end-1000*start.value,end-1000*stop.value);
+      return (i?"Б":"А")+" · покрытие "+fmt(100*r.coverage,1)+" % · "+(r.avg?r.avg.map(v=>fmt(v/rateFactor,3)).join(" / ")+" "+rateUnit():"нет измерений");
+    });
+    const whole=summarize(series,end-minutes*60000,end);
+    const rates=summarize(series,end-60000,end).speeds;
+    const time=v=>v>0?fmt(8*Number(f.mb.value)/v,1)+" с":"не определено";
+    $("#analysis").textContent=`За период · ${whole.ms?whole.mb.map(v=>fmt(v,2)).join(" / ")+" МБ":"нет данных"}, покрытие ${fmt(100*whole.coverage,1)} %\n${rows.join("\n")}\nПо наблюдаемой загрузке за минуту · ${rates.length?time(Math.max(...rates))+" — "+time(Math.min(...rates)):"нет данных"}. Активность WAN не определяет предел тарифа.`;
+  };
+  form.oninput=draw;draw();
+  form.onsubmit=e=>{e.preventDefault();fixedMbps=+form.elements.top.value;modal.close();render();};
+}
+
 function updateSamples() {
   const t = Date.now(),
     w = state.wan;
@@ -116,7 +231,7 @@ function updateSamples() {
     samples = Array.from({ length: 301 }, (_, i) => {
       const at = pos - 900 + i * 3;
       return {
-        t: at * 1000,
+        t: at * 1000, duration:3000,
         r: backend.sample(at - Math.floor(backend.start / 3000) * 3),
       };
     });
@@ -125,17 +240,16 @@ function updateSamples() {
     if (
       last &&
       dt > 0 &&
-      dt <= 12 &&
+      dt <= (slowPoll ? 40 : 12) &&
       w.up &&
       last.up &&
       w.name === last.name &&
       w.rx >= last.rx &&
       w.tx >= last.tx &&
-      w.rx != null &&
-      w.tx != null
+      [w.rx,w.tx,last.rx,last.tx].every(v=>Number.isFinite(v) && v >= 0)
     )
       samples.push({
-        t,
+        t, duration:t-last.t,
         r: [
           ((w.rx - last.rx) * 8) / dt / 1e6,
           ((w.tx - last.tx) * 8) / dt / 1e6,
@@ -147,12 +261,13 @@ function updateSamples() {
   }
 }
 function graph() {
-  const now = samples.at(-1)?.t || Date.now(),
+  const series = frozen || samples, now = series.at(-1)?.t || Date.now(),
     span = minutes * 60000;
-  const data = samples.filter((p) => now - p.t <= span);
+  const data = series.filter((p) => now - p.t <= span)
+    .map(p=>({t:p.t,r:p.r?.map(v=>v/rateFactor)}));
   const max = Math.max(0, ...data.flatMap((p) => p.r || []));
   const scale = 10 ** Math.floor(Math.log10(Math.max(0.01, max)));
-  const top =
+  const top = fixedMbps/rateFactor ||
     [1, 1.2, 1.6, 2, 3, 4, 6, 8, 10, 12].find((m) => m * scale >= max * 1.04) *
     scale;
   const W = 640,
@@ -164,7 +279,7 @@ function graph() {
     const color = j ? "var(--orange)" : "var(--accent)";
     function emit() {
       if (prev)
-        out += `<path d="${seg} L${prev.x} ${H} H${prev.start} Z" fill="url(#fill${j})"/><path d="${seg}" stroke="${color}" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>`;
+        out += `<path d="${seg} L${prev.x} ${H} H${prev.start} Z" fill="url(#fill${j})"/><path d="${seg}" data-trace="${j?"up":"down"}" stroke="${color}" stroke-width="2.5" ${j?'stroke-dasharray="7 4"':""} vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>`;
       seg = "";
       prev = null;
     }
@@ -174,7 +289,7 @@ function graph() {
         continue;
       }
       const x = W * (1 - (now - p.t) / span),
-        y = H - (H * p.r[j]) / top;
+        y = Math.max(0,H - (H * p.r[j]) / top);
       const mid = prev ? (prev.x + x) / 2 : x;
       seg += !prev
         ? `M${x} ${y}`
@@ -191,11 +306,19 @@ function graph() {
   });
   const rates = data.at(-1)?.r;
   return `<section class="card graph"><div class="row"><h2>Скорость WAN</h2><div class="seg">${[1, 5, 15].map((n) => `<button data-action="period" data-id="${n}" aria-pressed="${minutes === n}">${n} мин</button>`).join("")}</div></div>
- <div class="rates">${["Загрузка", "Отдача"].map((label, j) => `<div><div class="rateLabel"><span class="round ${j ? "orange" : ""}">${icon(j ? "ArrowUp" : "ArrowDown", 15)}</span>${label}</div><strong>${fmt(rates?.[j], rates?.[j] < 1 ? 3 : 1)}</strong> <small>Мбит/с</small></div>`).join("")}</div>
+ <div class="rates">${["Загрузка", "Отдача"].map((label, j) => `<div><div class="rateLabel"><span class="round ${j ? "orange" : ""}">${icon(j ? "ArrowUp" : "ArrowDown", 15)}</span>${label}<span aria-hidden="true" class="sampleLine ${j?'broken':''}"></span></div><strong>${fmt(rates?.[j], rates?.[j] < 1 ? 3 : 1)}</strong> <small>${rateUnit()}</small></div>`).join("")}</div>
+ ${stock && state.wan.name?.startsWith("br")?'<small>Мост · возможен локальный трафик.</small>':""}
+ ${!stock && state.dualStack?`<small>${state.dualStack.map((up,i)=>(i?"WAN6":"WAN")+" · "+(up==null?"нет данных":up?"активен":"отключён")).join(" / ")}</small>`:""}
  <div class="plot"><div class="axis">${[4, 3, 2, 1, 0].map((n) => `<span>${fmt((top * n) / 4, 4)}</span>`).join("")}</div>
- <svg viewBox="0 0 640 150" preserveAspectRatio="none" role="img" aria-label="Скорость за ${minutes} мин">${[0, 1, 2, 3, 4].map((n) => `<path d="M0 ${(H * n) / 4}H640" stroke="var(--line)" stroke-dasharray="4 4"/>`).join("")}${paths.join("")}</svg>
+ <svg viewBox="0 0 640 150" preserveAspectRatio="none" role="img" aria-label="Скорость за ${minutes} мин. Загрузка сплошной линией, отдача пунктиром.">${[0, 1, 2, 3, 4].map((n) => `<path d="M0 ${(H * n) / 4}H640" stroke="var(--line)" stroke-dasharray="4 4"/>`).join("")}${paths.join("")}${Companion.marker(now,span)}</svg>
  ${!rates ? `<div class="empty">${state.wan.rx == null || !state.wan.up ? "Нет активных счётчиков WAN" : "Ожидание второго замера…"}</div>` : ""}</div>
- <div class="times">${[4, 3, 2, 1, 0].map((n) => `<span>${n ? (minutes === 1 ? n * 15 + " с" : fmt((n * minutes) / 4, 2) + " мин") : "Сейчас"}</span>`).join("")}</div></section>`;
+ ${Companion.marker(now,span) ? `<small>${esc(Companion.label())}</small>` : ""}
+ <div class="times">${[4, 3, 2, 1, 0].map((n) => `<span>${n ? (minutes === 1 ? n * 15 + " с" : fmt((n * minutes) / 4, 2) + " мин") : frozen ? "Пауза" : "Сейчас"}</span>`).join("")}</div>
+ <div class="seg" style="display:flex;flex-wrap:wrap;gap:4px">
+ <button data-action="freeze">${frozen ? "Продолжить" : "Пауза"}</button>
+ <button data-action="units">${rateFactor===1 ? "В МБ/с" : "В Мбит/с"}</button>
+ <button data-action="history">Таблица</button><button data-action="traffic">Объём и сравнение</button></div>
+ <small class="note">Опрос каждые ${slowPoll?30:demo?3:5} с в активной вкладке. ${fixedMbps?"Шкала закреплена"+(max>top?" · пик выше шкалы":""):""}</small></section>`;
 }
 function router() {
   const ram = Math.round((100 * state.ramUsed) / state.ramTotal);
@@ -215,7 +338,7 @@ function deviceIcon(name) {
   return "Monitor";
 }
 const tag = (text, on = true) =>
-  `<span class="tag ${on ? "" : "muted"}"><i></i>${esc(text)}</span>`;
+  `<span class="tag ${on ? "" : "muted"}" data-state="${on==null?'missing':on?'ok':'warning'}"><span class="stateMark" aria-hidden="true">${on==null?'?':on?'✓':'!'}</span>${esc(text)}</span>`;
 const next = (label, link) =>
   `<button class="link" data-action="${link}">${label} ${icon("ArrowRight", 16)}</button>`;
 function devices() {
@@ -230,11 +353,13 @@ function devices() {
 function filtered() {
   return devices()
     .map((d, i) => ({ ...d, i }))
+    .filter(d=>!household.onlyNew||(d.ip&&validMac(d.mac)&&household.known&&!household.known.has(d.mac)))
     .filter((d) =>
-      [d.name, d.ip, d.mac]
+      [d.name, d.ip, d.mac, household.notes.get(d.mac)?.room,household.notes.get(d.mac)?.name]
         .join(" ")
         .toLowerCase()
-        .includes(search.toLowerCase()),
+        .includes(search.toLowerCase()) ||
+        (/^[a-f0-9]{4,12}$/i.test(search) && d.mac?.replaceAll(":","").toLowerCase().endsWith(search.toLowerCase())),
     );
 }
 function rows(full) {
@@ -245,7 +370,7 @@ function rows(full) {
       .map((d) => {
         const blocked = state.blocked?.includes(d.mac);
         return `<div class="client ${full ? "wide" : ""}"><span class="tile">${icon(deviceIcon(d.name), 19)}</span>
- <div class="device"><b>${esc(d.name)}</b><small>${esc(d.ip)}</small></div><span class="ip">${esc(d.ip)}</span>
+ <div class="device"><b>${esc(household.notes.get(d.mac)?.name||d.name)}${d.expiry!=null&&d.expiry<=Date.now()&&!d.sources?.includes("Wi-Fi")?" · Статус неизвестен":""}</b><small>${esc(d.ip)}</small></div><span class="ip">${esc(d.ip)}</span>
  ${full ? `<span class="mac">${esc(d.mac)}</span>` : ""}
  ${blocked ? tag("Блокировка", false) : state.blocked ? `<span class="allow">${icon("ShieldCheck", 16)} Без запрета</span>` : ""}
  <button class="icon" data-action="details" data-id="${d.i}" aria-label="Сведения об устройстве ${esc(d.name)}">${icon("ChevronRight", 18)}</button></div>`;
@@ -257,7 +382,7 @@ function rows(full) {
 function clients(full = false) {
   return `<section class="card clients"><div class="row"><h2>Устройства <span class="count">${devices().length}</span></h2>${full ? `<button class="link" data-action="csv" ${!filtered().length ? "disabled" : ""}>${icon("Download", 16)} CSV</button>` : next("Все", "clients")}</div>
  ${full ? `<label class="search">${icon("Search", 18)}<input type="search" id="search" value="${esc(search)}" placeholder="Имя, IP или MAC" aria-label="Поиск по устройствам"></label>` : ""}
- <div id="rows">${rows(full)}</div>
+ ${full?household.summary():""}<div id="rows">${rows(full)}</div>
  <small class="note">${stock ? "Аренды DHCP" : "Аренды DHCP и запреты Mango"}. В списке могут быть отключённые устройства.</small></section>`;
 }
 function wifi(full = false) {
@@ -275,9 +400,10 @@ function wifi(full = false) {
            sae: "WPA3",
            "sae-mixed": "WPA2/3",
          }[n.encryption] || n.encryption;
-       return `<button class="network" data-action="edit" data-id="${i}"><span class="tile ${n.enabled ? "mint" : ""}">${icon(n.enabled ? "Wifi" : "WifiOff")}</span>
- <span class="ssid"><b>${esc(n.ssid)}</b><small>${esc(band)} · ${esc(encryption)}${full ? " · Канал " + esc(n.channel) : ""}</small></span>
- ${tag(!n.enabled ? "Выкл." : n.up === false ? "Радио выкл." : "Вкл.", n.enabled && n.up !== false)}${icon("ChevronRight", 16)}</button>`;
+       const wait=state.telemetry?.channels?.some(c=>c.ap===(n.port||n.id)&&c.listening);
+      return `<button class="network" data-action="edit" data-id="${i}"><span class="tile ${n.enabled ? "mint" : ""}">${icon(n.enabled ? "Wifi" : "WifiOff")}</span>
+ <span class="ssid"><b>${esc(n.ssid)}</b><small>${esc(band)} · ${esc(encryption)}${full ? " · Канал " + esc(n.channel) : ""}${wait?" · DFS, поиск радара перед вещанием":""}</small></span>
+ ${wait ? tag("Ожидание",false) : tag(!n.enabled ? "Выкл." : n.up === false ? "Радио выкл." : n.up===true ? "Вкл." : "Нет данных", n.enabled ? n.up : false)}${icon("ChevronRight", 16)}</button>`;
      })
      .join("") ||
    `<p>${stock ? "На BE7000 управление Wi-Fi остаётся в штатной панели Xiaomi." : state.wifi ? "В OpenWrt пока нет точек доступа. Создайте сеть в LuCI." : "Конфигурация Wi-Fi недоступна."}</p>`
@@ -304,17 +430,18 @@ function content() {
   const w = state.wan;
   switch (page) {
     case "home":
-      return graph() + router() + clients() + wifi();
+      return Guide.home({graph,router,clients,wifi});
     case "clients":
-      return clients(true);
+      return clients(true)+Guide.devices();
     case "wifi":
       return (
         wifi(true) +
+        (stock?"":Guide.wireless()) +
         (stock
           ? ""
           : `<section class="card"><h2>Гостевой Wi-Fi</h2>
-          <p>Отдельная сеть Mango-Guest для одной брони. Временный пароль и отключение по времени выезда.</p>
-          <button data-action="stay" class="primary">Управлять доступом</button>
+          <p>Брони A и B обслуживают разные изолированные точки. Временный пароль и отключение по времени выезда.</p>
+          <button data-action="stay" class="primary">Управлять доступом</button><button data-action="stayB" class="link">Вторая бронь · B</button>
           <small class="note">Требуется изолированная точка доступа на AX3600. Время берётся с вашего устройства.</small></section>`) +
         links("Расширенные настройки", [
           ["Radio", "Радиомодули, каналы и гостевая сеть", "network/wireless"],
@@ -322,6 +449,10 @@ function content() {
       );
     case "net":
       return (
+        '<section class="card"><h2>Провайдер</h2><p>Отметить аварию и сравнить тариф с замерами по кабелю.</p><button class="primary" data-action="bot">Связь с Super Bot</button></section>'+
+        (stock?"":'<section class="card"><h2>Состояние оборудования</h2><p>Эфир, повторные передачи, загрузка ядер и WireGuard.</p><button data-action="meters" class="primary">Счётчики AX3600</button><button class="link" data-action="profiles">Профили AX3600</button><button class="link" data-action="accounting">История и тарифы</button></section>')+
+        Guide.link()+
+        `<section class="card pentry"><h2>Планировщик сети</h2><p>Проверьте адреса, эфир, маршруты и лимиты без изменения настроек.</p><button data-action="planner" class="primary">Открыть планировщик</button></section>` +
         details(stock ? "Маршрут IPv4" : "Подключение WAN", [
           ["Интерфейс", w.name],
           [
@@ -334,12 +465,19 @@ function content() {
                 ["Протокол", w.proto?.toUpperCase()],
                 ["IP-адрес", w.ip],
               ]),
+          ...(!stock ? ["WAN (IPv4)", "WAN6 (IPv6)"].map((label,i) => [label,
+            state.dualStack?.[i] == null ? "Нет данных" : state.dualStack[i] ? "Активен" : "Отключён"]) : []),
+          ...(/^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/.test(w.ip)
+            ? [["Адрес WAN", "Возможен дополнительный NAT. Входящие соединения могут быть ограничены."]] : []),
+          ...(stock && w.name?.startsWith("br") ? [["Мост", "Счётчик может включать локальный трафик."]] : []),
           ["Получено", bytes(w.rx)],
           ["Отправлено", bytes(w.tx)],
         ]) +
         `<section class="card"><h2>Диагностика связи</h2>
           <p>Проверим ответ роутера, состояние линии и маршрут. ${stock ? "На BE7000 доступны только локальные сведения." : "При наличии шлюза отправим ему один запрос ICMP."}</p>
-          <button class="primary" data-action="probe">Проверить подключение</button></section>` +
+          <button class="primary" data-action="probe">Проверить подключение</button>
+          <p>Файл для поддержки без имён, адресов, паролей и баланса.</p>
+          <button data-action="report" class="primary" ${failure ? "disabled" : ""}>Просмотреть отчёт</button><button class="link" data-action="incident">Журнал WAN</button></section>` +
         links("Сетевые модули", [
           ["Cable", "Интерфейсы и создание VPN", "network/network"],
           ["ShieldCheck", "Статус WireGuard", "status/wireguard"],
@@ -347,11 +485,12 @@ function content() {
           ["Layers3", "Резервирование WAN · mwan3", "network/mwan3"],
           ["Gauge", "Управление очередями · SQM", "network/sqm"],
           ["Shield", "Фильтрация · Adblock Fast", "services/adblock-fast"],
-          ["ChartSpline", "Трафик по устройствам · nlbwmon", "services/nlbw"],
+          ...(platform.lite?[]:[["ChartSpline", "Трафик по устройствам · nlbwmon", "services/nlbw"]]),
         ])
       );
     case "system":
       return (
+        Guide.system() +
         details("О роутере", [
           ["Модель", state.model],
           ["Прошивка", state.os],
@@ -367,6 +506,8 @@ function content() {
           ],
           ["Нагрузка за минуту", fmt(state.load, 2)],
         ]) +
+        `<section class="card"><h2>Наблюдение</h2><p>Автообновление каждые ${slowPoll ? 30 : demo ? 3 : 5} с в открытой вкладке.</p>
+         <button class="primary" data-action="poll">${slowPoll ? "Обычный режим" : "Экономный режим"}</button></section>` +
         links("Обслуживание", [
           ["KeyRound", "Пароль и доступ", "system/admin"],
           ["HardDrive", "Копии, восстановление и прошивка", "system/flash"],
@@ -385,30 +526,45 @@ function nav() {
     )
     .join("")}</nav>`;
 }
+let previousHeader;
 function render() {
   const w = state.wan;
+  const status=failure?"Нет связи с роутером":w.up===true?"WAN активен":w.up===false?"WAN отключён":"Статус WAN неизвестен";
   const focused = document.activeElement;
   const sel =
     focused?.id === "search"
       ? [focused.selectionStart, focused.selectionEnd]
       : null;
   const focusBtn = focused?.dataset?.action;
-  root.innerHTML = `<header><div class="wrap bar">${brand()}${nav()}<div class="tools">${btn("refresh", "RefreshCw", "Обновить")}${btn("theme", dark ? "Sun" : "Moon", "Сменить тему")}${demo ? "" : btn("logout", "LogOut", "Выйти")}</div></div></header>
- <main class="wrap"><div class="title"><div><h1>${pages[page][2]}</h1>${failure ? tag("Нет связи", false) : tag(w.up ? (stock ? "Маршрут IPv4" : "WAN активен") : w.up === false ? "WAN отключён" : "WAN неизвестен", !!w.up)}</div>
+  const header = `<header><div class="wrap bar">${brand()}${nav()}<div class="tools">${btn("refresh", "RefreshCw", "Обновить")}${btn("theme", dark ? "Sun" : "Moon", "Сменить тему")}${demo ? "" : btn("logout", "LogOut", "Выйти")}</div></div></header>`;
+  const main = `<main class="wrap"><div class="title"><div><h1>${pages[page][2]}</h1>${failure ? tag("Нет связи", false) : tag(w.up ? (stock ? "Маршрут IPv4" : "WAN активен") : w.up === false ? "WAN отключён" : "WAN неизвестен", w.up)}</div>
  ${demo ? `<div class="demobar">${icon("FlaskConical", 16)} Демо <div class="seg"><button data-action="ax" aria-pressed="${!stock}">AX3600</button><button data-action="be" aria-pressed="${stock}">BE7000</button></div></div>` : `<small>${stock ? "BE7000 · Только чтение" : "AX3600 · OpenWrt"}</small>`}</div>
- ${failure ? `<p role="alert" class="warning">${esc(failure)} Показаны последние данные.</p>` : ""}
- <div class="grid ${page}">${content()}</div>
- <footer><span>Mango Router · ${esc(platform.version)}</span><span>${demo ? "Демонстрационные данные" : failure ? "Обновление приостановлено" : "Обновлено в " + new Date().toLocaleTimeString("ru-RU")}</span></footer></main>`;
-  if (sel) {
+ ${failure ? `<p class="warning">${esc(failure)} Последний ответ в ${new Date(lastSuccess).toLocaleTimeString("ru-RU")}. ${esc(Telemetry.stamp())}</p>` : ""}
+ ${Guide.bar()}
+ <div class="grid ${page}">${Guide.masked?Guide.privatePage():content()}</div>
+ <footer><span>Mango Router · ${esc(platform.version)}</span><span>${demo ? "Демонстрационные данные" : failure ? "Обновление приостановлено" : "Обновлено в " + new Date(lastSuccess).toLocaleTimeString("ru-RU")}</span></footer></main>`;
+  // Retain focus on the same element during polling. Re-focusing a new
+  // control can interrupt an announcement and read the navigation on every tick.
+  if (header === previousHeader && root.firstElementChild?.matches("header") &&
+      root.lastElementChild?.matches("main")) {
+    root.lastElementChild.outerHTML = main;
+  } else {
+    root.innerHTML = header + main;
+    previousHeader = header;
+  }
+  Guide.bind();
+  if (sel&&$("#search")) {
     $("#search").focus({ preventScroll: true });
     $("#search").setSelectionRange(...sel);
-  } else if (focusBtn && !modal.open)
+  } else if (focusBtn && !focused.isConnected && !modal.open)
     Array.from(root.querySelectorAll("[data-action]"))
       .find(
         (e) =>
           e.dataset.action === focusBtn && e.dataset.id === focused.dataset.id,
       )
       ?.focus({ preventScroll: true });
+  const region = $("#wanStatus");
+  if (region.textContent !== status) region.textContent = status;
 }
 function login(message = "") {
   root.innerHTML = `<main class="login"><div class="card">${brand()}<h1>${esc(platform.model)}</h1>
@@ -438,10 +594,26 @@ async function refresh(first = false, fast = false) {
   busy = true;
   try {
     const partial = fast && state && !failure && Date.now() - lastFull < 30000;
-    const s = await backend.snapshot(partial ? state : null);
-    if (!partial) lastFull = Date.now();
+    const started=performance.now();
+    let s;
+    try {s=await backend.snapshot(partial ? state : null);}
+    catch(error){
+      if(epoch===generation)Incidents.add(undefined,null,!partial);
+      throw error;
+    }
+    if(epoch===generation)Incidents.add(s.wan?.up,performance.now()-started,!partial);
     if (epoch !== generation) return;
+    lastSuccess = Date.now();
+    if (!partial) lastFull = lastSuccess;
+    Guide.demoAdjust(s);
     state = s;
+    Guide.observe(s);
+    if(!stock&&!partial){
+      Telemetry.observe(s);
+      const notes=Accounting.observe(s);
+      if(!Guide.masked&&notes.length)toast(notes.join(" · "));
+    }
+    if(!partial)household.observe(s.devices);
     connected = true;
     failure = "";
     updateSamples();
@@ -462,10 +634,18 @@ async function refresh(first = false, fast = false) {
 }
 async function logout(message = "") {
   generation++;
+  Telemetry.reset();
+  Accounting.reset();
+  Companion.reset();
+  Guide.reset();
+  GuestDesk.reset();
+  Planner.reset();
+  Incidents.reset();household.reset();fixedMbps=0;
   connected = false;
   busy = false;
   state = last = null;
   samples = [];
+  frozen = null;
   page = "home";
   search = "";
   modal.close();
@@ -478,10 +658,18 @@ async function logout(message = "") {
 }
 async function selectDemo(be) {
   generation++;
+  Telemetry.reset();
+  Accounting.reset();
+  Companion.reset();
+  Guide.reset();
+  GuestDesk.reset();
+  Planner.reset();
+  Incidents.reset();household.reset();fixedMbps=0;
   stock = be;
   busy = false;
   failure = "";
   samples = [];
+  frozen = null;
   search = "";
   last = null;
   platform = { version: "0.1.0 Preview" };
@@ -500,11 +688,23 @@ function edit(n) {
   show(
     "Настройки Wi-Fi",
     `<form id="edit"><label>Название сети<input name="ssid" value="${esc(n.ssid)}" maxlength="32" required></label>
+ <output id="countSsid" aria-live="polite"></output>
+ <p id="affected" role="status">Проверяем подключения этой сети…</p>
  <label>Новый пароль<input name="key" type="password" autocomplete="new-password" placeholder="Оставить текущий" minlength="8" maxlength="63"></label>
  <label class="inline"><input type="checkbox" name="enabled" ${n.enabled ? "checked" : ""}>Включить точку доступа</label>
  <p>${secureModes.includes(n.encryption) ? "Текущий режим защиты сохранится." : "При задании пароля будет включена защита WPA2."} После смены Wi-Fi подключитесь заново и подтвердите настройки на этой вкладке. Для надёжности используйте кабель.</p>
  <p role="alert"></p><button class="primary">Применить на 90 секунд</button></form>`,
   );
+  const field = $("#edit").elements.ssid;
+  const count = () => {
+    const nbytes = new TextEncoder().encode(field.value).length;
+    $("#countSsid").textContent = nbytes + " из 32 байт" +
+      (field.value !== field.value.trim() ? " · Есть пробелы по краям" : "");
+    field.setCustomValidity(nbytes > 32 ? "Не более 32 байт UTF-8" : "");
+  };
+  field.oninput = count;
+  count();
+  clientWarning(n);
   $("#edit").onsubmit = (e) => {
     e.preventDefault();
     const f = e.target.elements,
@@ -525,6 +725,9 @@ function device(d) {
   show(
     d.name,
     `<p>IP · ${esc(d.ip)}<br>MAC · ${esc(d.mac)}</p>
+ ${stock?"":"<p>Ожидаемый выход IPv4 · "+esc(Accounting.path(state,d))+"</p>"}
+ <p>Источник · ${esc(Telemetry.reason(d))}. Аренда или запись ARP не подтверждает присутствие клиента.
+ ${validMac(d.mac) && (parseInt(d.mac.slice(0,2),16)&2) ? "Локальный MAC может быть случайным. Один телефон может появиться с разными адресами." : ""}</p>
  ${
    mayBlock
      ? `<p>Правило Mango ограничивает пересылку из зоны LAN в WAN по MAC-адресу. Локальная сеть останется доступной. Другие правила и VPN могут влиять на результат.</p>
@@ -532,6 +735,7 @@ function device(d) {
      : "<p>Изменение правил для этого устройства недоступно.</p>"
  }`,
   );
+  household.editor(d);
   if (mayBlock)
     $("#block").onclick = () => change(() => backend.block(d.mac, !b));
 }
@@ -541,6 +745,7 @@ async function change(operation) {
     errMsg(Error("Обновите данные и попробуйте снова."));
     return;
   }
+  if(modal.querySelector("#otherSession"))return;
   pending = true;
   const button = modal.querySelector(".primary");
   button.disabled = true;
@@ -569,13 +774,20 @@ async function change(operation) {
     try {
       if (expired && !demo) {
         clearInterval(timer);
+        const address = location.origin + location.pathname;
+        let status = "Ответ по адресу " + address + " не подтверждён.";
+        try {
+          await backend.board();
+          status = "Панель AX3600 ответила по адресу " + address + ".";
+        } catch {}
         pending = false;
         await logout(
-          "Время подтверждения истекло. Проверьте прежние настройки после входа.",
+          "Время подтверждения истекло. " + status + " После входа проверьте возврат прежних настроек.",
         );
         return;
       }
       await backend.resolve(keep);
+      if(keep) Guide.broadcast();
       clearInterval(timer);
       pending = false;
       modal.close();
@@ -656,8 +868,43 @@ document.addEventListener("click", async (e) => {
     return;
   }
   switch (action) {
+    case "profiles": Policies.open();break;
+    case "accounting": if(!stock&&!Guide.masked)Accounting.panel();break;
+    case "meters": if(!stock)Telemetry.showPanel();break;
+    case "bot": Companion.open();break;
+    case "privacy":Guide.privacy();break;
+    case "planner":
+      if (connected && !failure) Planner.open(state, stock, demo);
+      else toast("Сначала обновите данные сети.");
+      break;
+    case "traffic":trafficTools();break;
+    case "unseen":household.onlyNew=!household.onlyNew;render();break;
+    case "known":household.observe([]);for(const d of devices())household.known.add(d.mac);household.onlyNew=false;render();break;
+    case "unpin":household.compare.clear();render();break;
+    case "freeze":
+      frozen = frozen ? null : samples.slice();
+      render();
+      break;
+    case "history":
+      rateHistory();
+      break;
+    case "units":
+      rateFactor = rateFactor === 1 ? 8 : 1;
+      render();
+      break;
+    case "incident":Incidents.open();break;
+    case "report":
+      if (connected && !failure) exportReport();
+      break;
+    case "poll":
+      slowPoll = !slowPoll;
+      render();
+      break;
     case "probe":
       diagnose();
+      break;
+    case "stayB":
+      if(!stock)openStay("stay",{room:"B"});
       break;
     case "stay":
       if (!stock) openStay();
@@ -728,11 +975,78 @@ async function start() {
       logout("Сеанс завершён после 10 минут бездействия.");
       return;
     }
-    if (!document.hidden) refresh(false, true);
+    if (!document.hidden && (!slowPoll || Date.now() - lastSuccess >= 30000)) refresh(false, true);
   }
   setInterval(tick, demo ? 3000 : 5000);
-  document.addEventListener("visibilitychange", tick);
+  for (const event of ["pageshow","pagehide","resume","freeze"]) {
+    window.addEventListener(event, () => {last=null;Accounting.pause();},true);
+  }
+  document.addEventListener("visibilitychange", () => {
+    Accounting.pause();
+    if(document.hidden)last=null;
+    else {last=null;tick();}
+  });
 }
 start().catch((err) => {
   root.innerHTML = `<main class="login"><section class="card">${brand()}<p>${esc(err.message)}</p><a class="link" href="./">Повторить</a></section></main>`;
 });
+
+// A support attachment has a closed schema. Never serialize a snapshot.
+function supportReport(s, be) {
+  const limited = (n, max) => Number.isSafeInteger(n) && n >= 0 && n <= max ? n : null;
+  return {
+    schema: "mango-router-report-v1",
+    model: be ? "BE7000" : "AX3600",
+    wan: s.wan?.up === true ? "up" : s.wan?.up === false ? "down" : "unknown",
+    uptime_minutes: Number.isFinite(s.uptime) ? limited(Math.floor(s.uptime / 60), 52560000) : null,
+    memory_percent: Number.isFinite(s.ramUsed) && Number.isFinite(s.ramTotal) &&
+      s.ramTotal > 0 && s.ramUsed >= 0 && s.ramUsed <= s.ramTotal
+      ? limited(Math.round(100 * s.ramUsed / s.ramTotal), 100) : null,
+    client_count: Array.isArray(s.devices) ? limited(s.devices.length, 65535) : null,
+  };
+}
+function exportReport() {
+  const text = JSON.stringify(supportReport(state, stock), null, 2);
+  show("Отчёт для поддержки", '<p>' + (demo ? "Демонстрационные данные. " : "") +
+    (stock ? "WAN отражает маршрут IPv4. " : "WAN отражает состояние интерфейса. ") +
+    'В файле указаны минуты работы, доля занятой памяти и число записей DHCP. Отсутствующие данные обозначены null.</p>' +
+    '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(text)+'</pre>' +
+    '<p>Проверьте содержимое и при необходимости приложите файл к заявке в Mango Super Bot.</p>' +
+    '<button class="primary" id="saveReport">Скачать JSON</button>');
+  $("#saveReport").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], {type: "application/json"}));
+    a.download = "router-report.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+}
+function rateHistory() {
+  const rows = (frozen || samples).slice().reverse().filter((x, i, a) => a[0].t - x.t <= minutes * 60000);
+  show("Замеры WAN", '<p>Загрузка и отдача в ' + rateUnit() + '. Пропуски исключены из расчётов.</p><table style="width:100%"><thead><tr><th>Время</th><th>Вниз</th><th>Вверх</th></tr></thead><tbody>' +
+    rows.map(x => '<tr tabindex=0><td>'+esc(new Date(x.t).toLocaleTimeString("ru-RU"))+'</td>' +
+      (x.r ? x.r.map(v => '<td>'+fmt(v/rateFactor,3)+'</td>').join("") : '<td colspan="2">Нет замера</td>') +
+      '</tr>').join("") + '</tbody></table>');
+}
+function rateUnit() {return rateFactor === 1 ? "Мбит/с" : "МБ/с";}
+function clientWarning(n) {
+  const panel = $("#affected");
+  const session = generation;
+  const port = n.port;
+  const describe = macs => {
+    if (generation !== session || !panel.isConnected) return;
+    panel.textContent = macs == null ? "Список подключений недоступен. При смене пароля потребуется повторно подключить устройства этой сети." :
+      "По последнему опросу в этой сети потребуется переподключить " + macs.length +
+      " устр. " + macs.map(m => state.devices?.find(d=>d.mac===m)?.name || m).join(", ") +
+      ". Устройства вне сети здесь не видны.";
+  };
+  if (demo) return describe(state.devices.filter(d=>d.network===n.id).map(d=>d.mac));
+  if (!port) return describe(null);
+  backend.rpc("hostapd."+port,"get_clients").then(data=>{
+    const clients = data.clients;
+    if (!clients || typeof clients!=="object" || Array.isArray(clients)) return describe(null);
+    const results=Object.entries(clients).filter(([,info])=>info?.assoc===true||info?.assoc===1);
+    if (Object.values(clients).some(v=>v?.assoc==null)||results.some(([m])=>!validMac(m))) return describe(null);
+    describe(results.map(([mac])=>mac.toUpperCase()));
+  }).catch(()=>describe(null));
+}

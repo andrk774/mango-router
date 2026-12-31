@@ -1,0 +1,257 @@
+.pentry {
+  padding: 22px;
+  grid-column: 1 / -1;
+}
+.pentry p {
+  margin: 5px 0 12px;
+  color: var(--soft);
+}
+dialog:has(.plan) {
+  width: min(970px, 96%);
+  max-width: none;
+  max-height: 93dvh;
+}
+.plan {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.plan [hidden] {
+  display: none !important;
+}
+.plan p {
+  font-size: 13px;
+  color: var(--soft);
+  margin: 7px 0;
+  line-height: 1.55;
+}
+.plan button,
+.plan select,
+.plan input,
+.plan textarea {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  border-radius: 10px;
+  min-height: 39px;
+  padding: 8px 10px;
+}
+.plan input:not([type="checkbox"]),
+.plan textarea,
+.plan select {
+  width: 100%;
+  min-width: 0;
+  display: block;
+  margin-top: 5px;
+}
+.plan input[type="checkbox"] {
+  min-height: 0;
+  flex-shrink: 0;
+}
+.plan input:focus,
+.plan select:focus,
+.plan textarea:focus {
+  outline: 2px solid var(--accent);
+}
+.plan label {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 8px 0;
+  min-width: 0;
+}
+.plan textarea {
+  min-height: 76px;
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+.plan button {
+  font-weight: 720;
+  min-height: 43px;
+}
+.plan button:hover {
+  border-color: var(--accent);
+}
+.plan .pgo,
+.plan button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--card);
+  border-color: transparent;
+}
+.plan .ptabs,
+.plan .ptools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 16px;
+  align-items: center;
+}
+.plan .prow {
+  display: grid;
+  gap: 4px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(134px, 100%), 1fr));
+  align-items: end;
+}
+.plan .pdeck {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.plan section {
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  padding: 16px;
+  min-width: 0;
+}
+.plan section.wide {
+  grid-column: 1/-1;
+}
+.plan h3 {
+  font-size: 17px;
+  margin: 0 0 6px;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+}
+.plan h4 {
+  margin: 12px 0 6px;
+}
+.plan .presult {
+  display: block;
+  background: var(--mint);
+  color: var(--text);
+  padding: 11px 12px;
+  border-radius: 11px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.plan .presult:empty {
+  display: none;
+}
+.plan .presult.bad,
+.plan .flag {
+  color: var(--red);
+  background: var(--peach);
+}
+.plan .presult p {
+  color: inherit;
+}
+.plan .presult strong {
+  font-weight: 800;
+}
+.plan ul,
+.plan ol {
+  padding-left: 1.2rem;
+  margin: 8px 0;
+}
+.plan .plines {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.plan .plines span {
+  padding: 5px 7px;
+  background: var(--card);
+  border-radius: 8px;
+}
+.plan .pbar {
+  height: 11px;
+  border-radius: 5px;
+  background: var(--card);
+  overflow: hidden;
+  margin: 6px 0;
+  display: flex;
+}
+.plan .pbar i {
+  display: block;
+  background: var(--accent);
+  height: 100%;
+}
+.plan .pbar i + i {
+  background: var(--orange);
+}
+.plan .ptbl {
+  max-height: 240px;
+  overflow: auto;
+  margin: 6px 0;
+}
+.plan table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 13px;
+}
+.plan th,
+.plan td {
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.plan th {
+  color: var(--ink);
+}
+.plan .hint {
+  background: var(--bg);
+  padding: 10px 13px;
+  border-radius: 11px;
+  color: var(--ink);
+}
+.plan canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  margin: auto;
+  cursor: crosshair;
+}
+.plan small {
+  font-size: 12px;
+}
+.plan .local {
+  font-weight: 720;
+  color: var(--text);
+}
+.plan .channel {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.plan .channel .pbar {
+  flex: auto;
+  max-width: 100%;
+  background: var(--card);
+}
+.plan .channel .tag {
+  min-width: 72px;
+}
+.plan .notes {
+  color: var(--red);
+}
+@media (max-width: 760px) {
+  dialog:has(.plan) {
+    padding: 15px;
+    max-height: 94dvh;
+  }
+  .plan .pdeck {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan .ptabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plan section {
+    padding: 12px;
+  }
+  .plan .prow {
+    grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  }
+  .plan p,
+  .plan .presult,
+  .plan button {
+    font-size: 13px;
+  }
+}

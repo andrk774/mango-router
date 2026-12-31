@@ -124,6 +124,8 @@ def capture(browser, model, mobile):
         records.append(
             {
                 "model": model,
+                "build": json.loads((WEB / "platform.json").read_text())["version"],
+                "dataMode": "login" if key=="login" else "demo",
                 "device": device,
                 "theme": mode,
                 "key": key,

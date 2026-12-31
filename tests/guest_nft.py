@@ -33,9 +33,9 @@ def submit(text):
     subprocess.run([nft, "-f", "-"], input=text, text=True, check=True)
 
 
-def enabled():
+def enabled(name='mango_wan'):
     return '"eth1"' in subprocess.check_output(
-        [nft, "list", "set", "inet", "fw4", "mango_wan"], text=True
+        [nft, "list", "set", "inet", "fw4", name], text=True
     )
 
 
@@ -46,6 +46,12 @@ flush = "flush set inet fw4 mango_wan\n"
 permit = 'add element inet fw4 mango_wan { "eth1" timeout %ds }\n'
 submit(flush + permit % 1)
 assert enabled()
+submit((permit % 20).replace("mango_wan","mango_wan2"))
+assert enabled("mango_wan2")
+submit(flush)
+assert enabled("mango_wan2") and not enabled()
+submit(flush.replace("mango_wan","mango_wan2"))
+assert not enabled("mango_wan2")
 submit(flush + permit % 20)
 time.sleep(1.25)
 assert enabled()

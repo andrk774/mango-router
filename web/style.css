@@ -256,11 +256,29 @@ nav button[aria-current] {
   font-weight: 750;
   font-size: 12px;
 }
-.tag i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
+.stateMark {
+  display:inline-grid;
+  place-items:center;
+  width:1.15em;
+  height:1.15em;
+  border-radius:50%;
+  border:1px solid currentColor;
+  line-height:1;
+}
+.sampleLine {
+  display:inline-block;
+  width:1.6em;
+  border-top:2px solid currentColor;
+}
+.sampleLine.broken {border-top-style:dashed;}
+.seg button[aria-pressed="true"],nav button[aria-current]{
+  text-decoration:underline;
+  text-underline-offset:.24em;
+  text-decoration-thickness:2px;
+}
+@media(forced-colors:active){
+ .tag, .card, .seg button[aria-pressed="true"] {outline:1px solid CanvasText;}
+ [data-trace] {stroke:CanvasText;}
 }
 .tag.muted {
   background: var(--bg);
@@ -547,10 +565,6 @@ dl div + div {
   font-size: 11px;
   gap: 5px;
   padding: 4px 8px;
-}
-.network .tag i {
-  width: 6px;
-  height: 6px;
 }
 .hint {
   border-radius: 13px;
@@ -1045,3 +1059,28 @@ button.primary {
 #probeResult dd {
   overflow-wrap: anywhere;
 }
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px;padding:12px 0;overflow-wrap:anywhere}
+#analysis{white-space:pre-line;line-height:1.65}
+#household select,#stayForm select{max-width:100%}
+#household input[type=checkbox]{width:auto}
+.sr-status{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#guestQR { display:block; max-width:100%; height:auto; margin:10px auto }
+#guestQR[hidden] { display:none }
+#frontDesk { border-top:1px solid var(--line); margin-top:18px }
+#frontDesk button { padding:9px 12px; margin:5px 0; font-size:13px }
+.guideTabs, .guideActions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; max-width:100% }
+.guideTabs { margin:12px 0 16px; }
+.guideActions { margin-top:10px; }
+.guideBtn { color:var(--text); background:var(--mint); border-radius:11px; border:1px solid transparent; padding:10px 13px; min-height:40px; overflow-wrap:anywhere; }
+.guideBtn:hover {border-color:var(--accent)}
+.focusMeter {display:flex;justify-content:space-between;align-items:center;gap:4px;touch-action:pan-y}
+.focusMeter strong {display:block;font-size:clamp(21px,5vw,42px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.miniGuide :is(pre,small,output,p){display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.miniGuide :is(pre,output) {border-radius:12px;padding:12px;background:var(--mint);color:var(--text);margin:10px 0}
+.miniGuide fieldset { min-width:0;border:1px solid var(--line);border-radius:13px;margin:8px 0}
+.miniGuide .guideBtn {margin:4px}
+.miniGuide details {padding:12px 0;border-top:1px solid var(--line)}
+.miniGuide summary {font-weight:750;cursor:pointer}
+.miniGuide input:not([type=checkbox]), .miniGuide select, .miniGuide textarea {background:var(--bg);color:inherit;display:block;width:100%;border-radius:10px;border:1px solid var(--line);padding:9px;min-width:0;max-width:100%}
+.meters [role=button],.rates [role=button]{cursor:help}
+@media(max-width:540px){.guideTabs,.guideActions{font-size:12px;gap:5px}.guideBtn{padding:9px}}

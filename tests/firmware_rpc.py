@@ -20,7 +20,8 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     fs = Path(tmp) / "fs"
     ib = Path(os.environ["IB_DIR"])
     sq = Path(tmp) / "squashfs"
-    (image,) = (Path(__file__).resolve().parents[1] / "out").glob("*-sysupgrade.bin")
+    default = Path(__file__).resolve().parents[1] / "out/mango-router-0.1.0-ax3600-sysupgrade.bin"
+    image = Path(os.getenv("MANGO_TEST_IMAGE", default))
     with tarfile.open(image) as archive:
         sq.write_bytes(archive.extractfile("sysupgrade-xiaomi_ax3600/root").read())
     emu = shutil.which(os.environ.get("QEMU", "qemu-aarch64-static"))
@@ -140,6 +141,8 @@ int main(int argc, char **argv) {
         assert "result" in res, (obj, meth, res.get("error", {}).get("code"))
         return res["result"]
 
+    call("0" * 32, "mango", "telemetry", {})
+    call("0" * 32, "mango", "stay", {"room":"B"})
     call("0" * 32, "mango", "probe", {"consent": True})
     call("0" * 32, "mango", "issue", {"revision": "x", "until": 1})
     call("0" * 32, "uci", "rollback", {})

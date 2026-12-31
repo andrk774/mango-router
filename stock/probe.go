@@ -65,9 +65,10 @@ func (p probe) check() (string, error) {
 }
 
 type device struct {
-	Name string `json:"name"`
-	IP   string `json:"ip"`
-	MAC  string `json:"mac"`
+	Network string `json:"network,omitempty"`
+	Name    string `json:"name"`
+	IP      string `json:"ip"`
+	MAC     string `json:"mac"`
 }
 type link struct {
 	Name string  `json:"name,omitempty"`
@@ -75,7 +76,13 @@ type link struct {
 	RX   *uint64 `json:"rx,omitempty"`
 	TX   *uint64 `json:"tx,omitempty"`
 }
+type route struct {
+	Name   string `json:"name"`
+	Metric uint64 `json:"metric"`
+}
 type status struct {
+	Routes  []route  `json:"routes,omitempty"`
+	Peak    uint64   `json:"agentPeak,omitempty"`
 	Model   string   `json:"model"`
 	OS      string   `json:"os"`
 	Uptime  float64  `json:"uptime"`
@@ -111,13 +118,35 @@ func (p probe) snapshot(version string) (status, error) {
 	}
 	s.Total = mem["MemTotal:"]
 	available, ok := mem["MemAvailable:"]
-	if !ok || s.Total == 0 || available > s.Total || s.Uptime < 0 || s.Load < 0 {
-		return s, errors.New("неполные данные /proc о системе")
+	switch {
+	case s.Total == 0:
+		return s, errors.New("/proc/meminfo · отсутствует MemTotal в кБ")
+	case !ok:
+		return s, errors.New("/proc/meminfo · отсутствует MemAvailable в кБ")
+	case available > s.Total:
+		return s, errors.New("/proc/meminfo · MemAvailable больше MemTotal")
+	case s.Uptime < 0:
+		return s, errors.New("/proc/uptime · отсутствует время работы")
+	case s.Load < 0:
+		return s, errors.New("/proc/loadavg · отсутствует нагрузка")
 	}
 	s.Used = s.Total - available
 	routes, traffic := p.read("proc/net/route"), p.read("proc/net/dev")
-	if !strings.Contains(routes, "Destination") || !strings.Contains(traffic, "Receive") {
-		return s, errors.New("нет таблиц IPv4 или трафика")
+	header, body, _ := strings.Cut(routes, "\n")
+	routeKeys := strings.Fields(header)
+	expected := strings.Fields("Iface Destination Gateway Flags RefCnt Use Metric Mask")
+	for i, name := range expected {
+		if i >= len(routeKeys) && i >= 3 && strings.TrimSpace(body) == "" {
+			break
+		}
+		if i >= len(routeKeys) || routeKeys[i] != name {
+			return s, fmt.Errorf("/proc/net/route · проверьте столбец %s", name)
+		}
+	}
+	for _, field := range []string{"Receive", "Transmit"} {
+		if !strings.Contains(traffic, field) {
+			return s, fmt.Errorf("/proc/net/dev · отсутствует %s", field)
+		}
 	}
 	best := uint64(math.MaxUint64)
 	for _, l := range strings.Split(routes, "\n") {
@@ -127,7 +156,11 @@ func (p probe) snapshot(version string) (status, error) {
 		}
 		flags, ef := strconv.ParseUint(f[3], 16, 32)
 		metric, em := strconv.ParseUint(f[6], 10, 32)
-		if em == nil && ef == nil && flags&1 != 0 && metric < best {
+		if em == nil && ef == nil && flags&1 != 0 && flags&0x200 == 0 {
+			s.Routes = append(s.Routes, route{f[0], metric})
+			if metric >= best {
+				continue
+			}
 			best = metric
 			s.WAN.Name = f[0]
 		}
@@ -141,6 +174,12 @@ func (p probe) snapshot(version string) (status, error) {
 			}
 			rx, er := strconv.ParseUint(f[0], 10, 64)
 			tx, et := strconv.ParseUint(f[8], 10, 64)
+			if er != nil {
+				return s, errors.New("/proc/net/dev · неверный счётчик Receive bytes")
+			}
+			if et != nil {
+				return s, errors.New("/proc/net/dev · неверный счётчик Transmit bytes")
+			}
 			if er == nil && et == nil {
 				up := true
 				s.WAN = link{s.WAN.Name, &up, &rx, &tx}
@@ -148,6 +187,30 @@ func (p probe) snapshot(version string) (status, error) {
 		}
 		if s.WAN.RX == nil {
 			return s, fmt.Errorf("счётчики маршрута IPv4 недоступны")
+		}
+	}
+	for _, l := range strings.Split(p.read("proc/self/status"), "\n") {
+		if strings.HasPrefix(l, "VmHWM:") {
+			n := number(strings.TrimPrefix(l, "VmHWM:"))
+			if n > 0 && n < 1e10 {
+				s.Peak = uint64(n) * 1024
+			}
+		}
+	}
+	neighbors := map[string]string{}
+	for _, l := range strings.Split(p.read("proc/net/arp"), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 6 {
+			continue
+		}
+		flags, e := strconv.ParseUint(f[2], 0, 32)
+		if e == nil && flags&2 != 0 {
+			key := f[0] + " " + strings.ToUpper(f[3])
+			if old, exists := neighbors[key]; exists && old != f[5] {
+				neighbors[key] = ""
+			} else {
+				neighbors[key] = f[5]
+			}
 		}
 	}
 	for _, l := range strings.Split(p.read("tmp/dhcp.leases"), "\n") {
@@ -165,7 +228,7 @@ func (p probe) snapshot(version string) (status, error) {
 		if name == "*" {
 			name = "Без имени"
 		}
-		s.Devices = append(s.Devices, device{name, ip.String(), strings.ToUpper(mac.String())})
+		s.Devices = append(s.Devices, device{Name: name, IP: ip.String(), MAC: strings.ToUpper(mac.String()), Network: neighbors[ip.String()+" "+strings.ToUpper(mac.String())]})
 	}
 	return s, nil
 }

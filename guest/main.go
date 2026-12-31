@@ -29,17 +29,23 @@ const (
 )
 
 type request struct {
+	Room     string `json:"room"`
 	Revision string `json:"revision"`
 	Until    int64  `json:"until"`
 	Consent  bool   `json:"consent"`
 }
 type lease struct {
-	Revision string `json:"revision"`
-	Until    int64  `json:"until"`
-	WAN      string `json:"wan,omitempty"`
-	Pending  bool   `json:"pending,omitempty"`
+	Meter    *bridgeMeter `json:"meter,omitempty"`
+	Revision string       `json:"revision"`
+	Until    int64        `json:"until"`
+	WAN      string       `json:"wan,omitempty"`
+	Pending  bool         `json:"pending,omitempty"`
 }
 type result struct {
+	Room      string  `json:"room,omitempty"`
+	Limit     int     `json:"limit,omitempty"`
+	Connected *int    `json:"connected,omitempty"`
+	Bytes     *uint64 `json:"bytes,omitempty"`
 	lease
 	Key     string `json:"key,omitempty"`
 	Problem string `json:"problem,omitempty"`
@@ -122,6 +128,11 @@ func (l lease) handle(s services, action string, r request) result {
 	}
 	// Both issue and renewal must be recoverable between any two steps.
 	next := lease{Revision: random(), Until: r.Until, WAN: wan, Pending: true}
+	if active {
+		next.Meter = l.Meter
+	} else if rt, ok := s.(router); ok {
+		next.Meter = rt.measureGuest()
+	}
 	if s.stage(next) != nil {
 		report.Problem = "write"
 		return report
@@ -148,7 +159,62 @@ func (l lease) abort(s services) result {
 	return r
 }
 
-type router struct{}
+// All paths and nft identifiers are fixed at compile time. No extension of the
+// API to arbitrary bridge names, set names, PSK files or network operations.
+type router struct{ second bool }
+
+func (r router) suffix() string {
+	if r.second {
+		return "2"
+	}
+	return ""
+}
+func (r router) root() string    { return root + r.suffix() }
+func (r router) bridge() string  { return "br-mguest" + r.suffix() }
+func (r router) radio() string   { return radio + r.suffix() }
+func (r router) keyFile() string { return r.root() + ".psk" }
+func (r router) set() string     { return "mango_wan" + r.suffix() }
+
+func (r router) capacity() (int, *int) {
+	data, err := run("", "/bin/ubus", "call", "hostapd."+r.radio(), "get_clients")
+	var raw struct {
+		Clients map[string]struct {
+			Assoc bool `json:"assoc"`
+		} `json:"clients"`
+	}
+	if err != nil || json.Unmarshal([]byte(data), &raw) != nil || raw.Clients == nil {
+		return 0, nil
+	}
+	n := 0
+	for _, client := range raw.Clients {
+		if client.Assoc {
+			n++
+		}
+	}
+	files, _ := filepath.Glob("/var/run/hostapd-*.conf")
+	for _, file := range files {
+		if limit := r.capacityOf(read(file)); limit > 0 {
+			return limit, &n
+		}
+	}
+	return 0, &n
+}
+func (r router) capacityOf(body string) int {
+	inside := false
+	for _, line := range strings.Split(body, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if k == "interface" || k == "bss" {
+			inside = v == r.radio()
+		}
+		if inside && k == "max_num_sta" {
+			n, err := strconv.Atoi(v)
+			if err == nil && n > 0 && n <= 2007 {
+				return n
+			}
+		}
+	}
+	return 0
+}
 
 func (router) now() int64 { return time.Now().Unix() }
 func run(stdin, bin string, args ...string) (string, error) {
@@ -175,12 +241,12 @@ func write(path string, data []byte) error {
 	}
 	return os.Rename(f.Name(), path)
 }
-func (router) stage(l lease) error {
+func (rt router) stage(l lease) error {
 	data, err := json.Marshal(l)
 	if err != nil {
 		return err
 	}
-	return write(root+"/lease", data)
+	return write(rt.root()+"/lease", data)
 }
 
 var validWAN = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,15}$")
@@ -203,7 +269,9 @@ func wanStatus() uplink {
 	}
 	return w
 }
-func bssOK(bodies ...string) bool {
+func bssOK(bodies ...string) bool { return (router{}).bssOK(bodies...) }
+func (r router) bssOK(bodies ...string) bool {
+	radio, psk := r.radio(), r.keyFile()
 	// Reject duplicate definitions across radios, alternate credentials
 	// and use of the guest key file by a different access point.
 	cfg := map[string]string{}
@@ -230,11 +298,12 @@ func bssOK(bodies ...string) bool {
 			}
 		}
 	}
-	return cfg["bridge"] == "br-mguest" && cfg["ap_isolate"] == "1" && cfg["wpa_psk_file"] == psk &&
+	return cfg["bridge"] == r.bridge() && cfg["ap_isolate"] == "1" && cfg["wpa_psk_file"] == psk &&
 		cfg["wpa"] == "2" && cfg["wpa_key_mgmt"] == "WPA-PSK" && cfg["wpa_passphrase"] == "" && cfg["wpa_psk"] == "" &&
 		(cfg["wps_state"] == "" || cfg["wps_state"] == "0")
 }
-func (router) ready() (string, error) {
+func (r router) ready() (string, error) {
+	radio := r.radio()
 	files, err := filepath.Glob("/var/run/hostapd-*.conf")
 	if err != nil {
 		return "", failed
@@ -247,8 +316,8 @@ func (router) ready() (string, error) {
 		}
 		bodies = append(bodies, string(body))
 	}
-	br, _ := os.ReadDir("/sys/class/net/br-mguest/brif")
-	if !bssOK(bodies...) || len(br) != 1 || br[0].Name() != radio {
+	br, _ := os.ReadDir("/sys/class/net/" + r.bridge() + "/brif")
+	if !r.bssOK(bodies...) || len(br) != 1 || br[0].Name() != radio {
 		return "", failed
 	}
 	w := wanStatus()
@@ -256,30 +325,32 @@ func (router) ready() (string, error) {
 		return "", failed
 	}
 	rules, err := run("", "/usr/sbin/nft", "list", "table", "inet", "fw4")
-	if err != nil || strings.Contains(rules, "flowtable ") || !strings.Contains(rules, "chain mango_guest_forward {") || !strings.Contains(rules, "chain mango_guest_input {") || !strings.Contains(rules, "set mango_wan {") {
+	if err != nil || strings.Contains(rules, "flowtable ") || !strings.Contains(rules, "chain mango_guest_forward {") || !strings.Contains(rules, "chain mango_guest_input {") || !strings.Contains(rules, "set "+r.set()+" {") {
 		return "", failed
 	}
 	return w.Device, nil
 }
-func gateRules(wan string, seconds int64) (string, error) {
-	batch := "flush set inet fw4 mango_wan\n"
+func gateRules(wan string, seconds int64) (string, error) { return (router{}).gateRules(wan, seconds) }
+func (r router) gateRules(wan string, seconds int64) (string, error) {
+	batch := "flush set inet fw4 " + r.set() + "\n"
 	if wan != "" {
 		if !validWAN.MatchString(wan) || seconds <= 0 || seconds > maxStay {
 			return "", failed
 		}
-		batch += fmt.Sprintf("add element inet fw4 mango_wan { \"%s\" timeout %ds }\n", wan, seconds)
+		batch += fmt.Sprintf("add element inet fw4 "+r.set()+" { \"%s\" timeout %ds }\n", wan, seconds)
 	}
 	return batch, nil
 }
 func (r router) gate(wan string, until int64) error {
-	batch, err := gateRules(wan, until-r.now())
+	batch, err := r.gateRules(wan, until-r.now())
 	if err != nil {
 		return err
 	}
 	_, err = run(batch, "/usr/sbin/nft", "-f", "-")
 	return err
 }
-func (router) rotate(key string) error {
+func (rt router) rotate(key string) error {
+	root, radio, psk := rt.root(), rt.radio(), rt.keyFile()
 	// Invalidate the old credential even when hostapd has stopped.
 	if key == "" {
 		key = random()
@@ -312,9 +383,17 @@ func handle(action string, r request) any {
 	if read("/tmp/sysinfo/board_name") != "xiaomi,ax3600" {
 		return result{Problem: "model"}
 	}
+	if action == "telemetry" {
+		return telemetry()
+	}
 	if action == "probe" {
 		return probe(r.Consent)
 	}
+	if r.Room != "" && r.Room != "B" {
+		return result{Problem: "setup"}
+	}
+	rt := router{second: r.Room == "B"}
+	root := rt.root()
 	if os.MkdirAll(root, 0700) != nil {
 		return result{Problem: "write"}
 	}
@@ -330,24 +409,36 @@ func handle(action string, r request) any {
 	data, err := os.ReadFile(root + "/lease")
 	if errors.Is(err, os.ErrNotExist) {
 		l.Revision = random()
-		if (router{}).stage(l) != nil {
+		if rt.stage(l) != nil {
 			return result{Problem: "write"}
 		}
 	} else if err != nil || json.Unmarshal(data, &l) != nil || l.Revision == "" {
-		return (lease{}).abort(router{})
+		return (lease{}).abort(rt)
 	}
-	return l.handle(router{}, action, r)
+	reply := l.handle(rt, action, r)
+	reply.Room = r.Room
+	if reply.Problem == "" && action == "stay" {
+		reply.Limit, reply.Connected = rt.capacity()
+	}
+	if reply.Meter != nil {
+		reply.Bytes = guestVolume(reply.Meter, rt.measureGuest())
+		reply.Meter = nil
+	}
+	return reply
 }
 func main() {
 	args := os.Args
 	if len(args) == 2 && args[1] == "list" {
-		fmt.Println(`{"probe":{"consent":true},"stay":{},"issue":{"revision":"str","until":0},"extend":{"revision":"str","until":0},"checkout":{"revision":"str"}}`)
+		fmt.Println(`{"telemetry":{},"probe":{"consent":true},"stay":{"room":"str"},"issue":{"room":"str","revision":"str","until":0},"extend":{"room":"str","revision":"str","until":0},"checkout":{"room":"str","revision":"str"}}`)
 		return
 	}
 	if len(args) == 2 && args[1] == "watch" {
 		for {
 			if _, err := os.Stat(root + "/lease"); err == nil {
 				handle("watch", request{})
+			}
+			if _, err := os.Stat(root + "2/lease"); err == nil {
+				handle("watch", request{Room: "B"})
 			}
 			time.Sleep(10 * time.Second)
 		}

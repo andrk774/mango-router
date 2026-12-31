@@ -16,7 +16,8 @@ qemu = os.getenv("QEMU", "qemu-aarch64")
 with TemporaryDirectory() as temp:
     sq = Path(temp) / "sq"
     fs = Path(temp) / "target"
-    with tarfile.open(next((root / "out").glob("*-sysupgrade.bin"))) as archive:
+    image = Path(os.getenv("MANGO_TEST_IMAGE", root / "out/mango-router-0.1.0-ax3600-sysupgrade.bin"))
+    with tarfile.open(image) as archive:
         sq.write_bytes(archive.extractfile("sysupgrade-xiaomi_ax3600/root").read())
     subprocess.run(
         [
@@ -67,6 +68,8 @@ with TemporaryDirectory() as temp:
         assert response.read() == (root / "web/index.html").read_bytes()
         for src in (root / "web").iterdir():
             with opener.open(base + src.name, timeout=2) as response:
+                if src.name == "platform.json" and image.name.endswith("-lite-sysupgrade.bin"):
+                    src = root / "build/platform-lite.json"
                 assert src.read_bytes() == response.read(), src.name
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
