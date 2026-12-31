@@ -152,7 +152,8 @@ with sync_playwright() as pw:
     contains("stayNudge","Включено")
     click("#forgetMe")
     close()
-    assert not q("#guestQR").count()
+    # dialog.close() hides immediately. The queued close event clears the DOM.
+    expect(q("#guestQR, #stayKey")).to_have_count(0)
     action("system")
     click("#restoreLab")
     section("archiveA")
