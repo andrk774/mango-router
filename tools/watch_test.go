@@ -15,18 +15,23 @@ func TestRecorder(t *testing.T) {
 			t.Fatal("write")
 		}
 	}
-	mk("proc/sys/kernel/random/boot_id", strings.Repeat("a", 36))
+	mk("proc/sys/kernel/random/boot_id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 	mk("proc/net/route", "eth1 00000000 12345678 0003 0 0 100 00000000\nusb0 00000000 00000000 0001 0 0 20 00000000\n")
+	mk("sys/class/net/eth1/ifindex", "3")
 	mk("proc/meminfo", "MemAvailable:    3025 kB")
 	for _, name := range []string{"rx_bytes", "tx_bytes"} {
 		mk("sys/class/net/eth1/statistics/"+name, "720")
 	}
-	s, _, e := collect(dir, "eth1", "usb0", 100, strings.Repeat("b", 36))
+	s, _, e := collect(dir, "eth1", "usb0", 100, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 	if e != nil || !bootMarker.MatchString(s.Boot) || !s.Restart || s.Free != 3025 || s.Path != "reserve" || s.RX != 720 {
 		t.Fatal(s, e)
 	}
 	if _, _, e = collect(dir, "../../etc", "usb0", 1, ""); e == nil {
 		t.Fatal("invalid")
+	}
+	mk("proc/sys/kernel/random/boot_id", strings.Repeat("-", 36))
+	if _, _, e = collect(dir, "eth1", "usb0", 2, ""); e == nil {
+		t.Fatal("invalid boot identifier")
 	}
 	mk("a", "same")
 	mk("b", "same")

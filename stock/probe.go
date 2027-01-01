@@ -8,6 +8,8 @@ import (
 	"math"
 	"net"
 	"regexp"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +83,9 @@ type route struct {
 	Metric uint64 `json:"metric"`
 }
 type status struct {
+	Cores  int   `json:"cores"`
+	ReadMs int64 `json:"readMs"`
+
 	Routes  []route  `json:"routes,omitempty"`
 	Peak    uint64   `json:"agentPeak,omitempty"`
 	Model   string   `json:"model"`
@@ -104,25 +109,52 @@ func number(text string) float64 {
 	return -1
 }
 func (p probe) snapshot(version string) (status, error) {
-	s := status{Model: "Xiaomi BE7000", OS: "Xiaomi " + version + " · RC06", Uptime: number(p.read("proc/uptime")), Load: number(p.read("proc/loadavg"))}
+	start := time.Now()
+	for range 3 {
+		routes := p.read("proc/net/route")
+		s, e := p.fromRoute(version, routes)
+		if routes == p.read("proc/net/route") {
+			s.ReadMs = time.Since(start).Milliseconds()
+			return s, e
+		}
+	}
+	return status{}, errors.New("маршрут изменился во время чтения, повторите запрос")
+}
+func memoryBytes(f []string) (uint64, bool) {
+	if len(f) != 3 {
+		return 0, false
+	}
+	n, e := strconv.ParseUint(f[1], 10, 48)
+	if e != nil {
+		return 0, false
+	}
+	switch f[2] {
+	case "kB", "KiB":
+		return n * 1024, true
+	case "B", "bytes":
+		return n, true
+	}
+	return 0, false
+}
+func (p probe) fromRoute(version, routes string) (status, error) {
+	s := status{Cores: runtime.NumCPU(), Model: "Xiaomi BE7000", OS: "Xiaomi " + version + " · RC06", Uptime: number(p.read("proc/uptime")), Load: number(p.read("proc/loadavg"))}
 	mem := map[string]uint64{}
 	for _, l := range strings.Split(p.read("proc/meminfo"), "\n") {
 		f := strings.Fields(l)
-		if len(f) != 3 || f[2] != "kB" {
-			continue
-		}
-		n, e := strconv.ParseUint(f[1], 10, 48)
-		if e == nil {
-			mem[f[0]] = n * 1024
+		if n, ok := memoryBytes(f); ok {
+			if _, seen := mem[f[0]]; seen {
+				return s, errors.New("/proc/meminfo · повтор поля")
+			}
+			mem[f[0]] = n
 		}
 	}
 	s.Total = mem["MemTotal:"]
 	available, ok := mem["MemAvailable:"]
 	switch {
 	case s.Total == 0:
-		return s, errors.New("/proc/meminfo · отсутствует MemTotal в кБ")
+		return s, errors.New("/proc/meminfo · отсутствует MemTotal в байтах или КиБ")
 	case !ok:
-		return s, errors.New("/proc/meminfo · отсутствует MemAvailable в кБ")
+		return s, errors.New("/proc/meminfo · отсутствует MemAvailable в байтах или КиБ")
 	case available > s.Total:
 		return s, errors.New("/proc/meminfo · MemAvailable больше MemTotal")
 	case s.Uptime < 0:
@@ -131,7 +163,7 @@ func (p probe) snapshot(version string) (status, error) {
 		return s, errors.New("/proc/loadavg · отсутствует нагрузка")
 	}
 	s.Used = s.Total - available
-	routes, traffic := p.read("proc/net/route"), p.read("proc/net/dev")
+	traffic := p.read("proc/net/dev")
 	header, body, _ := strings.Cut(routes, "\n")
 	routeKeys := strings.Fields(header)
 	expected := strings.Fields("Iface Destination Gateway Flags RefCnt Use Metric Mask")
@@ -165,6 +197,19 @@ func (p probe) snapshot(version string) (status, error) {
 			s.WAN.Name = f[0]
 		}
 	}
+	sort.Slice(s.Routes, func(i, j int) bool {
+		a, b := s.Routes[i], s.Routes[j]
+		if a.Name == b.Name {
+			return a.Metric < b.Metric
+		}
+		return a.Name < b.Name
+	})
+	for _, r := range s.Routes {
+		if r.Metric == best && s.WAN.Name != r.Name {
+			s.WAN = link{}
+			break
+		}
+	}
 	if s.WAN.Name != "" {
 		for _, l := range strings.Split(traffic, "\n") {
 			name, rest, _ := strings.Cut(l, ":")
@@ -191,9 +236,8 @@ func (p probe) snapshot(version string) (status, error) {
 	}
 	for _, l := range strings.Split(p.read("proc/self/status"), "\n") {
 		if strings.HasPrefix(l, "VmHWM:") {
-			n := number(strings.TrimPrefix(l, "VmHWM:"))
-			if n > 0 && n < 1e10 {
-				s.Peak = uint64(n) * 1024
+			if n, ok := memoryBytes(strings.Fields(l)); ok {
+				s.Peak = n
 			}
 		}
 	}
@@ -230,5 +274,12 @@ func (p probe) snapshot(version string) (status, error) {
 		}
 		s.Devices = append(s.Devices, device{Name: name, IP: ip.String(), MAC: strings.ToUpper(mac.String()), Network: neighbors[ip.String()+" "+strings.ToUpper(mac.String())]})
 	}
+	sort.Slice(s.Devices, func(i, j int) bool {
+		a, b := s.Devices[i], s.Devices[j]
+		if a.MAC == b.MAC {
+			return a.IP < b.IP
+		}
+		return a.MAC < b.MAC
+	})
 	return s, nil
 }

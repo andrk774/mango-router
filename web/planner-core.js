@@ -51,7 +51,7 @@ const NetworkPlan = (() => {
   }
   function network(cidr, max = 32) {
     const parts = cidr.split("/");
-    check(parts.length === 2, "Ожидается сеть IPv4 с длиной маски");
+    check(parts.length === 2 && /^(0|[1-9]\d?)$/.test(parts[1]), "Ожидается сеть IPv4 с целой длиной маски");
     const size = 2 ** (32 - number(parts[1], 0, max, true));
     const base = Math.floor(ip(parts[0]) / size) * size;
     return {
@@ -272,23 +272,46 @@ const NetworkPlan = (() => {
   }
   function usage(items, today, plan, config) {
     const { from, to } = period(today, config.bill, config.short);
-    let paid = 0,
-      free = 0,
-      complete = 0;
+    // Usage accepts both integer byte counters and decimal GiB. Accumulate
+    // decimal values at a common scale before comparing with the limit.
+    let places = 0, scale = 1n, paidUnits = 0n, freeUnits = 0n, fullUnits = 0n;
+    const units = (value) => {
+      if (Number.isSafeInteger(value)) return BigInt(value) * scale;
+      check(Number.isFinite(value) && value >= 0, "Некорректный объём");
+      const [mantissa, exponent = 0] = String(value).split("e");
+      const [whole, fraction = ""] = mantissa.split(".");
+      const digits = fraction.length - Number(exponent);
+      if (digits > places) {
+        const factor = 10n ** BigInt(digits - places);
+        paidUnits *= factor;
+        freeUnits *= factor;
+        fullUnits *= factor;
+        scale *= factor;
+        places = digits;
+      }
+      return BigInt(whole + fraction) * 10n ** BigInt(places - digits);
+    };
     const dates = new Set();
     for (const e of items) {
       if (e.plan !== plan || e.at < from || e.at > today) continue;
       const exempt =
         config.night && hourWindow(config.begin, config.end, e.minute);
-      const total = e.rx + e.tx;
-      if (exempt) free += total;
-      else paid += total;
+      for (const value of [e.rx, e.tx]) {
+        const part = units(value);
+        if (exempt) freeUnits += part;
+        else {
+          paidUnits += part;
+          if (e.at < today && config.complete) fullUnits += part;
+        }
+      }
       if (e.at < today && config.complete) {
         dates.add(e.at);
-        if (!exempt) complete += total;
       }
     }
-    const left = Math.max(0, config.limit - paid);
+    const limit = units(config.limit);
+    const volume = value => Number(String(value) + "e-" + places);
+    const paid = volume(paidUnits), free = volume(freeUnits), complete = volume(fullUnits);
+    const left = Math.max(0, volume(limit - paidUnits));
     const days = dates.size;
     return {
       from,
@@ -298,7 +321,7 @@ const NetworkPlan = (() => {
       days,
       left,
       remaining: days && complete ? left / (complete / days) : null,
-      thresholds: [50, 80, 100].filter((v) => 100 * paid >= v * config.limit),
+      thresholds: [50, 80, 100].filter((v) => 100n * paidUnits >= BigInt(v) * limit),
     };
   }
   function series(items, span, offset, client, today) {

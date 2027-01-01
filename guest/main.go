@@ -93,7 +93,7 @@ func random() string {
 func (l lease) handle(s services, action string, r request) result {
 	now := s.now()
 	if l.Pending || (l.Until != 0 && l.Until <= now) {
-		if action == "issue" || action == "extend" {
+		if action == "issue" || action == "extend" || action == "reissue" {
 			return l.abort(s)
 		}
 		return l.stop(s)
@@ -121,8 +121,12 @@ func (l lease) handle(s services, action string, r request) result {
 		return report
 	}
 	active := l.Until != 0
-	if (action != "issue" && action != "extend") || (action == "extend") != active ||
-		r.Until <= now+30 || r.Until > now+maxStay || (active && r.Until <= l.Until) {
+	replace := action == "reissue"
+	if replace {
+		r.Until = l.Until
+	}
+	if (action != "issue" && action != "extend" && !replace) || (action != "issue") != active ||
+		r.Until <= now+30 || r.Until > now+maxStay || (active && !replace && r.Until <= l.Until) {
 		report.Problem = "date"
 		return report
 	}
@@ -137,7 +141,7 @@ func (l lease) handle(s services, action string, r request) result {
 		report.Problem = "write"
 		return report
 	}
-	if !active {
+	if !active || replace {
 		report.Key = random()
 		if s.gate("", 0) != nil || s.rotate(report.Key) != nil {
 			return next.abort(s)
@@ -201,19 +205,22 @@ func (r router) capacity() (int, *int) {
 }
 func (r router) capacityOf(body string) int {
 	inside := false
+	limit := 0
 	for _, line := range strings.Split(body, "\n") {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		if k == "interface" || k == "bss" {
 			inside = v == r.radio()
 		}
 		if inside && k == "max_num_sta" {
+			// hostapd applies the last assignment within a BSS.
+			limit = 0
 			n, err := strconv.Atoi(v)
 			if err == nil && n > 0 && n <= 2007 {
-				return n
+				limit = n
 			}
 		}
 	}
-	return 0
+	return limit
 }
 
 func (router) now() int64 { return time.Now().Unix() }
@@ -426,10 +433,53 @@ func handle(action string, r request) any {
 	}
 	return reply
 }
+
+// rpcd authorizes the method, not its JSON arguments. Provide dedicated
+// method names so a desk role cannot choose the other room via request.room.
+var deskOps = []string{"stay", "issue", "extend", "reissue", "checkout"}
+
+func bindDesk(action string, r request) (string, request, bool) {
+	for _, prefix := range []string{"desk_a_", "desk_b_"} {
+		if strings.HasPrefix(action, prefix) {
+			method := strings.TrimPrefix(action, prefix)
+			for _, allowed := range deskOps {
+				if method == allowed && r.Room == "" {
+					if prefix == "desk_b_" {
+						r.Room = "B"
+					}
+					return method, r, true
+				}
+			}
+			return "", request{}, false
+		}
+	}
+	return action, r, true
+}
+
+func listMethods() map[string]map[string]any {
+	methods := map[string]map[string]any{"telemetry": {}, "probe": {"consent": true}}
+	for _, prefix := range []string{"", "desk_a_", "desk_b_"} {
+		for _, op := range deskOps {
+			schema := map[string]any{}
+			if prefix == "" {
+				schema["room"] = "str"
+			}
+			if op != "stay" {
+				schema["revision"] = "str"
+			}
+			if op == "issue" || op == "extend" {
+				schema["until"] = 0
+			}
+			methods[prefix+op] = schema
+		}
+	}
+	return methods
+}
+
 func main() {
 	args := os.Args
 	if len(args) == 2 && args[1] == "list" {
-		fmt.Println(`{"telemetry":{},"probe":{"consent":true},"stay":{"room":"str"},"issue":{"room":"str","revision":"str","until":0},"extend":{"room":"str","revision":"str","until":0},"checkout":{"room":"str","revision":"str"}}`)
+		json.NewEncoder(os.Stdout).Encode(listMethods())
 		return
 	}
 	if len(args) == 2 && args[1] == "watch" {
@@ -447,7 +497,12 @@ func main() {
 	if len(args) != 3 || args[1] != "call" || json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&r) != nil {
 		os.Exit(1)
 	}
-	json.NewEncoder(os.Stdout).Encode(handle(args[2], r))
+	action, scoped, ok := bindDesk(args[2], r)
+	if !ok {
+		json.NewEncoder(os.Stdout).Encode(result{Problem: "setup"})
+		return
+	}
+	json.NewEncoder(os.Stdout).Encode(handle(action, scoped))
 }
 
 // Local billing adapters may publish a short-lived, root-only snapshot.

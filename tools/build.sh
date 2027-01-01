@@ -27,6 +27,12 @@ if [[ $target == all || $target == ax3600 || $target == ax3600-lite ]]; then
   mkdir -p "$cache"
   work=$(mktemp -d "$cache/build.XXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
+  if [[ -n ${MANGO_OFFLINE_DL:-} ]]; then
+    if [[ -n ${IB_DIR:-} || ! -f $cache/$filename || ! -d $MANGO_OFFLINE_DL ]]; then
+      echo "Offline mode needs a cached ImageBuilder, a populated dl directory and no IB_DIR" >&2
+      exit 1
+    fi
+  fi
   if [[ -z ${IB_DIR:-} ]]; then
     if [[ ! -f $cache/$filename ]]; then
       curl --fail --location --retry 3 --proto '=https' -o "$work/download" "$url/$filename"
@@ -36,6 +42,14 @@ if [[ $target == all || $target == ax3600 || $target == ax3600-lite ]]; then
     IB_DIR="$work/ib"
     mkdir "$IB_DIR"
     tar --zstd -xf "$cache/$filename" --strip-components=1 -C "$IB_DIR"
+  fi
+  if [[ -n ${MANGO_OFFLINE_DL:-} ]]; then
+    mkdir -p "$IB_DIR/dl"
+    cp -p "$MANGO_OFFLINE_DL"/{*.apk,APKINDEX.*.tar.gz} "$IB_DIR/dl/"
+    # Only the fresh temporary copy is edited. Keep all signature checks.
+    sed -i 's/--preserve-env$/--preserve-env --no-network/' "$IB_DIR/include/rootfs.mk"
+    grep -q -- '--preserve-env --no-network' "$IB_DIR/include/rootfs.mk"
+    export GOTOOLCHAIN=local GOPROXY=off
   fi
   grep -qx 'CONFIG_SIGNATURE_CHECK=y' "$IB_DIR/.config"
   mkdir -p "$work/files/www/mango/licenses"
@@ -50,7 +64,13 @@ if [[ $target == all || $target == ax3600 || $target == ax3600-lite ]]; then
   mkdir -p "$work/files/usr/libexec/rpcd"
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$work/files/usr/libexec/rpcd/mango" ./guest
   chmod 755 "$work/files/etc/uci-defaults/99-mango-router" "$work/files/etc/init.d/mango-stay" "$work/files/usr/libexec/rpcd/mango"
-  export OPENSSL_CONF=${OPENSSL_CONF:-/etc/ssl/openssl.cnf}
+  # ImageBuilder 25.12.7 ships LibreSSL. Host OpenSSL 3 provider directives
+  # can prevent the first local package index from being signed.
+  if "$IB_DIR/staging_dir/host/bin/openssl" version 2>/dev/null | grep -q LibreSSL ||
+      OPENSSL_CONF=/dev/null "$IB_DIR/staging_dir/host/bin/openssl" version | grep -q LibreSSL; then
+    printf '[req]\ndistinguished_name = dn\n[dn]\n' >"$work/libressl.cnf"
+    export OPENSSL_CONF="$work/libressl.cnf"
+  fi
   # Some container UID maps reject even emulated chown(0, 0). Leave the
   # ownership records with fakeroot and verify the resulting SquashFS below.
   export FAKEROOTDONTTRYCHOWN=${FAKEROOTDONTTRYCHOWN:-1}

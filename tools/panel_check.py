@@ -17,7 +17,7 @@ role = roles["mango-router"]
 role.pop("description")
 if list(roles) != ["mango-router"] or role != {"write":{"ubus":{
     "uci":["rollback","revert"], "session":["destroy"],
-    "mango":["telemetry","probe","stay","issue","extend","checkout"]
+    "mango":["telemetry","probe","stay","issue","extend","reissue","checkout"]
 }}}:
     raise SystemExit("Review changed permissions in the router overlay")
 packages = (root/"build/ax3600.packages").read_text().split()

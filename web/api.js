@@ -80,6 +80,30 @@ async function jsonRequest(path, options = {}) {
   }
 }
 class AuthError extends Error {}
+// Only the non-secret edited fields are kept in memory until a lost acknowledgement
+// can be checked from a fresh session. Never retry a confirm based on a timeout.
+function publicChange(config, previous, edits) {
+  const rows=[];
+  let hidden=false;
+  for(const {section,values} of edits){
+    for(const [key,value] of Object.entries(values)){
+      if(/key|pass|token|secret|credential/i.test(key)){hidden=true;continue}
+      const before=previous[section]?.[key]??null;
+      if(JSON.stringify(before)!==JSON.stringify(value))rows.push({section,key,before,after:value})
+    }
+  }
+  return {config,rows,hidden};
+}
+function compareApplied(plan, current) {
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  if(!plan.rows.length)return "Изменение секрета нельзя проверить по открытым полям.";
+  const match=side=>plan.rows.every(r=>equal(current[r.section]?.[r.key]??null,r[side]));
+  const suffix=plan.hidden?" Пароль не проверялся.":"";
+  if(match("after"))return "Проверенные настройки сохранены."+suffix;
+  if(match("before"))return "Проверенные настройки вернулись к прежним значениям."+suffix;
+  return "Значения отличаются от обоих вариантов. Сверьте настройки в LuCI.";
+}
+
 class OpenWrt {
   sid = "";
   sequence = 0;
@@ -271,6 +295,7 @@ class OpenWrt {
     const staged = await this.rpc("uci", "changes");
     if (Object.values(staged.changes || {}).some((changes) => changes.length))
       throw Error("В этом сеансе остались изменения. Войдите заново.");
+    this.review=null;
     this.pending = true;
     try {
       await operation();
@@ -296,19 +321,22 @@ class OpenWrt {
     if(rows.length!==2||rows[0].id===rows[1].id||!rows.some(x=>x.band==="2g")||!rows.some(x=>x.band==="5g"))throw Error("Нужны две разные точки доступа");
     for(const row of rows)validateWifi(row,ssid,"",row.enabled);
     return this.apply("wireless",async()=>{
-      const fresh=radios(await this.config("wireless"));
+      const raw=await this.config("wireless");
+      const fresh=radios(raw);
       for(const row of rows){
         const found=fresh.find(r=>r.id===row.id);
         if(!found||["ssid","device","enabled","shared","encryption","band"].some(k=>row[k]!==found[k]))
           throw Error("Настройки изменились. Обновите панель.");
       }
+      this.review=publicChange("wireless",raw,rows.map(row=>({section:row.id,values:{ssid}})));
       for(const row of rows)await this.rpc("uci","set",{config:"wireless",section:row.id,values:{ssid}});
     });
   }
   async setWifi(row, ssid, key, enabled) {
     validateWifi(row, ssid, key, enabled);
     return this.apply("wireless", async () => {
-      const fresh = radios(await this.config("wireless")).find(
+      const raw=await this.config("wireless");
+      const fresh = radios(raw).find(
         (w) => w.id === row.id,
       );
       if (
@@ -325,6 +353,9 @@ class OpenWrt {
           ? row.encryption
           : "psk2";
       }
+      const edits=[{section:row.id,values}];
+      if(enabled&&row.radioOff)edits.push({section:row.device,values:{disabled:"0"}});
+      this.review=publicChange("wireless",raw,edits);
       await this.rpc("uci", "set", {
         config: "wireless",
         section: row.id,
@@ -344,6 +375,7 @@ class OpenWrt {
       config = "firewall";
     return this.apply(config, async () => {
       const rules = await this.config(config);
+      this.review=publicChange(config,rules,[{section,values:{target:blocked?"REJECT":null,src_mac:blocked?mac:null}}]);
       if (blocked && !rules[section]) {
         await this.rpc("uci", "add", {
           config,
@@ -365,7 +397,14 @@ class OpenWrt {
   }
   async resolve(confirm) {
     if (!this.pending || !this.sid) throw Error("Нет изменений.");
-    await this.rpc("uci", confirm ? "confirm" : "rollback");
+    try {
+      await this.rpc("uci", confirm ? "confirm" : "rollback");
+    } catch (error) {
+      if(!confirm) throw error;
+      this.uncertain=true;
+      throw new AuthError("Ответ на подтверждение потерян. После окончания таймера войдите снова для сверки.");
+    }
+    this.review=null;
     this.pending = false;
     // rpcd restores the session delta as well as the on-disk configuration.
     if (!confirm) {
@@ -475,6 +514,11 @@ class Demo {
       this.lease = { revision: crypto.randomUUID(), until: 0 };
     if (action === "stay") return { ...this.lease };
     if (args.revision !== this.lease.revision) return { problem: "stale" };
+    if (action === "reissue") {
+      if(this.lease.until<=now+30)return {problem:"date"};
+      this.lease.revision=crypto.randomUUID();
+      return {...this.lease,key:crypto.randomUUID().replaceAll("-","")};
+    }
     if (action === "checkout") {
       this.lease = { revision: crypto.randomUUID(), until: 0 };
       return { ...this.lease };

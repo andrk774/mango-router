@@ -225,6 +225,7 @@ const GuestDesk = (() => {
         ? '<button type="button" class="primary" id="showQR">Показать QR подключения</button><canvas aria-label="Гостевой QR" hidden id="guestQR" width=343 height=343></canvas>'
         : "") +
       '<button type="button" id="botGuest" class="primary">Текст для Super Bot без пароля</button><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="botGuestText"></pre>'+
+      '<label>Язык памятки<select id="guestLang"><option value="ru">Русский</option><option value="en">English</option></select></label>'+
       '<button type="button" id="guestCard" class="primary">Памятка для печати без пароля</button>' +
       "<p>Сверьте имя с точкой доступа. Памятка содержит имя и срок без пароля или QR. При печати отключите колонтитулы браузера.</p>" +
       '<label>Напомнить до выезда, минут<input type=number id="notifyMin" min=1 max=1440 value=30 required></label>' +
@@ -287,12 +288,14 @@ const GuestDesk = (() => {
       $("#botGuestText").textContent=Companion.note(info.until);
     });
     use("#guestCard", (name) => {
+      const en=$("#guestLang").value==="en";
+      const heading=en?"Guest Wi-Fi":"Гостевой Wi-Fi";
       const body =
-        '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Гостевой Wi-Fi</title><style>main{max-width:32em;border:1px solid;padding:2em;margin:auto;text-align:center;font:20px system-ui;overflow-wrap:anywhere}</style><main>Гостевой Wi-Fi<h1>' +
+        '<!doctype html><html lang="'+(en?"en":"ru")+'"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+heading+'</title><style>main{max-width:32em;border:1px solid;padding:2em;margin:auto;text-align:center;font:20px system-ui;overflow-wrap:anywhere}</style><main>'+heading+'<h1>' +
         esc(name) +
-        "</h1><p>Подключитесь к сети и введите пароль, полученный при заезде.</p><strong>До " +
+        (en?"</h1><p>Connect to the network using the password provided at check-in.</p><strong>Until ":"</h1><p>Подключитесь к сети и введите пароль, полученный при заезде.</p><strong>До ") +
         esc(
-          new Date(info.until * 1000).toLocaleString("ru-RU", {
+          new Date(info.until * 1000).toLocaleString(en?"en-GB":"ru-RU", {
             timeZoneName: "short",
           }),
         ) +

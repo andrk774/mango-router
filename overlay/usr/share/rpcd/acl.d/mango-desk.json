@@ -1,0 +1,30 @@
+{
+  "mango-desk-a": {
+    "description": "Control only Mango guest room A",
+    "write": {
+      "ubus": {
+        "mango": [
+          "desk_a_stay",
+          "desk_a_issue",
+          "desk_a_extend",
+          "desk_a_reissue",
+          "desk_a_checkout"
+        ]
+      }
+    }
+  },
+  "mango-desk-b": {
+    "description": "Control only Mango guest room B",
+    "write": {
+      "ubus": {
+        "mango": [
+          "desk_b_stay",
+          "desk_b_issue",
+          "desk_b_extend",
+          "desk_b_reissue",
+          "desk_b_checkout"
+        ]
+      }
+    }
+  }
+}

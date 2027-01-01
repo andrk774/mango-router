@@ -195,6 +195,7 @@ type engine struct {
 	owned, routed, shaped, changed bool
 	previous                       *decision
 	initialAP                      bool
+	channelChecks                  int
 }
 
 func (e *engine) setAccess(d decision) error {
@@ -306,15 +307,48 @@ func checkAP() (bool, error) {
 			return false, errors.New("нужен отдельный радиомодуль для mgshop")
 		}
 	}
-	raw, e := run(ubus, "", "call", "hostapd.mgshop", "get_status")
+	_, err = workshopFrequency(run)
+	return err == nil, err
+}
+
+func workshopFrequency(exec executor) (int, error) {
+	raw, e := exec(ubus, "", "call", "hostapd.mgshop", "get_status")
 	var state struct {
 		Status string `json:"status"`
 		Freq   int    `json:"freq"`
 	}
 	if e != nil || json.Unmarshal([]byte(raw), &state) != nil || state.Status != "ENABLED" || state.Freq < 2412 || state.Freq > 2462 {
-		return false, errors.New("перед стартом проверьте работающее радио 2,4 ГГц mgshop")
+		return 0, errors.New("проверьте работающее радио 2,4 ГГц mgshop")
 	}
-	return true, nil
+	return state.Freq, nil
+}
+
+// A switch_chan acknowledgement precedes the actual channel change (CSA).
+// Confirm on a later poll and never issue a second switch while it is pending.
+func (e *engine) changeChannel(channel int) error {
+	target := 2407 + 5*channel
+	frequency, err := workshopFrequency(e.exec)
+	if err != nil {
+		return err
+	}
+	if frequency == target {
+		e.changed = true
+		e.channelChecks = 0
+		return nil
+	}
+	if e.channelChecks > 0 {
+		e.channelChecks--
+		if e.channelChecks == 0 {
+			return errors.New("hostapd не подтвердил смену канала mgshop")
+		}
+		return nil
+	}
+	raw := fmt.Sprintf(`{"freq":%d,"bcn_count":5}`, target)
+	if _, err := e.exec(ubus, "", "call", "hostapd.mgshop", "switch_chan", raw); err != nil {
+		return err
+	}
+	e.channelChecks = 3
+	return nil
 }
 
 // Use hostapd's local Unix socket, sending only one of two fixed verbs.
@@ -381,11 +415,9 @@ func (e *engine) step(now, extension int64, radio func(bool) error) error {
 		if d.ChangeChannel != 0 {
 			// Enabling a BSS is asynchronous. Delay the channel call until the next poll.
 			if old == d.Workshop {
-				raw := fmt.Sprintf(`{"freq":%d,"bcn_count":5}`, 2407+5*d.ChangeChannel)
-				if _, err := e.exec(ubus, "", "call", "hostapd.mgshop", "switch_chan", raw); err != nil {
+				if err := e.changeChannel(d.ChangeChannel); err != nil {
 					return err
 				}
-				e.changed = true
 			}
 		}
 	}

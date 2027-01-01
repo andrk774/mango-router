@@ -187,7 +187,7 @@ function openStay(action = "stay", params = {}) {
         `
         ${info.key ? `<p>Передайте пароль гостю. Он показывается один раз.</p><code id="stayKey">${esc(info.key)}</code>` : ""}
         ${info.problem ? `<p role="alert">${esc(stayErrors[info.problem])}</p>` : ""}
-        ${Number.isInteger(info.limit)&&Number.isInteger(info.connected)&&info.limit>0?'<p id="capacity">Подключено '+info.connected+" из "+info.limit+(info.connected>=info.limit?". Достигнут лимит точки, следующее устройство не сможет подключиться.":"")+"</p>":""}
+        ${Number.isInteger(info.limit)&&Number.isInteger(info.connected)&&info.limit>0?'<p id="capacity">Подключено '+info.connected+" из "+info.limit+(info.connected>=info.limit?". Достигнут лимит точки, следующее устройство не сможет подключиться. Отключите Wi-Fi на одном из своих устройств и подключите другое.":"")+"</p>":""}
         <p id="stayStatus">${
           active
             ? "Выезд по брони · " +
@@ -205,7 +205,7 @@ function openStay(action = "stay", params = {}) {
         </form>`
             : ""
         }
-        ${active ? '<div class="actions"><button id="checkout">Завершить проживание</button></div>' : ""}`,
+        ${active ? '<div class="actions"><button id="reissue">Заменить пароль</button><button id="checkout">Завершить проживание</button></div>' : ""}`,
       );
       if(!room)GuestDesk.bind(info,action);
       else if(active){
@@ -236,6 +236,11 @@ function openStay(action = "stay", params = {}) {
           openStay(active ? "extend" : "issue", { revision, until, ...(room?{room}:{}) });
         };
       if (active) {
+        $("#reissue").disabled=!!info.problem;
+        $("#reissue").onclick=()=>{
+          if(confirm("Старый пароль перестанет работать. Заменить его до прежнего времени выезда?"))
+            openStay("reissue",{revision,...(room?{room}:{})});
+        };
         $("#checkout").onclick = () => {
           show(
             title,

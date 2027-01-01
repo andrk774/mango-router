@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -48,6 +49,11 @@ func TestTimeline(t *testing.T) {
 		text := strings.Join(args, " ")
 		commands = append(commands, bin+" "+text+" "+in)
 		switch {
+		case text == "call hostapd.mgshop get_status":
+			if strings.Contains(strings.Join(commands, " "), "switch_chan") {
+				return `{"status":"ENABLED","freq":2437}`, nil
+			}
+			return `{"status":"ENABLED","freq":2412}`, nil
 		case text == "qdisc show dev br-lan":
 			if shaped {
 				return "qdisc htb 72: root", nil
@@ -144,6 +150,9 @@ func TestWorkshopCallAndRollback(t *testing.T) {
 	radio := func(up bool) error { calls = append(calls, up); return nil }
 	attempts := 0
 	e := &engine{cfg: cfg, initialAP: true, exec: func(bin, in string, args ...string) (string, error) {
+		if strings.Join(args, " ") == "call hostapd.mgshop get_status" {
+			return `{"status":"ENABLED","freq":2412}`, nil
+		}
 		attempts++
 		if bin != ubus || strings.Join(args, " ") != `call hostapd.mgshop switch_chan {"freq":2437,"bcn_count":5}` {
 			t.Fatal(bin, args)
@@ -166,5 +175,48 @@ func TestWorkshopCallAndRollback(t *testing.T) {
 	}
 	if err := e.close(radio); err != nil || len(calls) != 4 || !calls[3] {
 		t.Fatal(err, calls)
+	}
+}
+
+func TestChannelConfirmation(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		statuses  []int
+		calls     int
+		confirmed bool
+	}{
+		{"already tuned", []int{2437}, 0, true},
+		{"confirmed", []int{2412, 2437}, 1, true},
+		{"silent failure", []int{2412, 2412, 2412, 2412}, 1, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			var freq int
+			e := engine{cfg: schedule{Workshop: &workshop{Begin: 9, End: 18, Channel: 6, Change: 32400}}, initialAP: true, exec: func(bin, in string, args ...string) (string, error) {
+				switch args[2] {
+				case "get_status":
+					return fmt.Sprintf(`{"status":"ENABLED","freq":%d}`, freq), nil
+				case "switch_chan":
+					calls++
+					return "", nil
+				}
+				t.Fatal(args)
+				return "", invalid
+			}}
+			var err error
+			for i, f := range tt.statuses {
+				freq = f
+				err = e.step(32400+int64(i)*5, 0, nil)
+				if err != nil {
+					break
+				}
+				if f != 2437 && e.changed {
+					t.Fatal("switch acknowledged without observing the new channel")
+				}
+			}
+			if e.changed != tt.confirmed || calls != tt.calls || (err == nil) != tt.confirmed {
+				t.Fatal(e.changed, calls, err)
+			}
+		})
 	}
 }

@@ -163,6 +163,24 @@ const reserve = {
 };
 const changes = P.build(reserve, f("mwan3"), net);
 assert.equal(changes[0].values.up, "25");
+assert.equal(changes[0].values.initial_state, "offline");
+const tracking = (settings) => {
+  const data = f("mwan3");
+  Object.assign(data.wan, settings);
+  return P.build(reserve, data, net)[0].values;
+};
+assert.equal(tracking({ interval: undefined }).up, "13");
+assert.equal(tracking({ recovery_interval: "7" }).up, "19");
+assert.throws(() => tracking({ family: "ipv6" }));
+assert.throws(() => tracking({ reliability: "0" }));
+assert.throws(() => tracking({ reliability: "2" }));
+assert.throws(() => tracking({ track_ip: "192.0.2.1" }));
+assert.throws(() =>
+  P.build(reserve, {
+    ...f("mwan3"),
+    old: { ".type": "rule", enabled: "0", use_policy: "balanced" },
+  }, net),
+);
 assert.equal(changes.at(-1).values.use_policy, "mango_main");
 assert.equal(changes.at(-2).values.src_ip, ip + "/32");
 assert.throws(() => P.build({ ...reserve, cost: false }, f("mwan3"), net));
@@ -307,3 +325,13 @@ assert.match(
   JSON.stringify(P.build(guestCfg, {}, guestNet)),
   /"upload":"85000"/,
 );
+{
+  const short=A.ledger(2);
+  short.start(snap(1),today);
+  short.set("eth1",planA,today);
+  short.set("lte",planA,today);
+  short.observe(snap(2),today+1000);
+  assert.equal(short.summary("eth1",today).incomplete,true);
+  assert.equal(short.summary("lte",today).incomplete,false);
+  assert.equal(short.summary("eth1",today+32*86400000).incomplete,false);
+}

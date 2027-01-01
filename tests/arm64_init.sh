@@ -28,6 +28,7 @@ for x in nf_tables nf_conntrack nft_ct sch_htb cls_u32 sch_cake dummy veth nf_na
 if [ -x /vpn ]; then echo wireguard >>/tmp/kmods/01; fi
 kmodloader /tmp/kmods/
 ubusd &
+if [ -x /scenario ]; then exec /scenario; fi
 if [ -x /vpn ]; then exec /vpn; fi
 if [ -x /load ]; then exec /load; fi
 ip link add br-lan type bridge
@@ -140,6 +141,21 @@ nft list chain inet fw4 forward_iot
 ip -n sensor link set peer address 02:00:00:00:00:39
 ip neigh flush dev iot0
 if ! probe sensor 192.168.1.55 8883; then echo 'PASS other sensor denied'; fi
+# Reload the policy while the unlisted station retains its IP.
+# This guest loads fw4 output directly, without procd service state.
+fw4 print >/tmp/fw-reload || exit 1
+(
+  for n in 1 2 3 4; do
+    if probe sensor 192.168.1.55 8883; then touch /tmp/leaked; fi
+  done
+) &
+guard=$!
+nft -f /tmp/fw-reload || exit 1
+wait "$guard"
+if [ -e /tmp/leaked ] || probe sensor 192.168.1.55 8883; then exit 1;fi
+ip -n sensor link set peer address 02:00:00:00:00:32
+ip neigh flush dev iot0
+probe sensor 192.168.1.55 8883 && echo 'PASS isolation survives policy reload'
 nft add element inet fw4 mango_wan '{ "eth1" timeout 40s }'
 nft add element inet fw4 mango_wan2 '{ "eth1" timeout 40s }'
 nft list set inet fw4 mango_wan | grep -q eth1 || exit 1

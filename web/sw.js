@@ -1,5 +1,5 @@
 // Cache only versioned static assets. Never cache credentials, router data or RPC.
-const version = "mango-router-0.1.0-preview-10";
+const version = "mango-router-0.1.0-preview-12";
 const files = [
   "./",
   "app.js",
@@ -12,6 +12,7 @@ const files = [
   "guide.js",
   "lab.js",
   "planner-core.js",
+  "measurements.js",
   "planner.js",
   "policies.js",
   "accounting.js",

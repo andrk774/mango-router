@@ -235,3 +235,55 @@ func TestSeparateRooms(t *testing.T) {
 		t.Fatal(grant)
 	}
 }
+
+func TestLastStationLimit(t *testing.T) {
+	cfg := "interface=mgstay\nmax_num_sta=9\nmax_num_sta=1\nbss=mgstay2\nmax_num_sta=4\n"
+	if (router{}).capacityOf(cfg) != 1 || (router{second: true}).capacityOf(cfg) != 4 {
+		t.Fatal("capacity must match effective hostapd limits")
+	}
+	if (router{}).capacityOf("interface=mgstay\nmax_num_sta=5\nmax_num_sta=oops") != 0 {
+		t.Fatal("invalid last limit was hidden")
+	}
+}
+
+func TestReissueDoesNotGrantMoreTime(t *testing.T) {
+	s := &fixture{nowAt: 100, saved: lease{Revision: "initial"}}
+	first := s.saved.handle(s, "issue", request{Revision: "initial", Until: 1000})
+	if first.Key == "" {
+		t.Fatal(first.Problem)
+	}
+	second := s.saved.handle(s, "reissue", request{Revision: first.Revision, Until: 2000})
+	if second.Key == "" || s.key != second.Key || second.Key == first.Key || s.open != 1000 || second.Until != 1000 || second.Revision == first.Revision {
+		t.Fatal("replacement changed deadline or reused the key")
+	}
+	other := s.saved.handle(s, "reissue", request{Revision: first.Revision})
+	if other.Problem != "stale" || other.Revision != second.Revision || other.Key != "" || s.key != second.Key {
+		t.Fatal("stale revision")
+	}
+	s.nowAt = 1001
+	if r := s.saved.handle(s, "watch", request{}); r.Key != "" || s.open != 0 || s.key != "" || s.saved.Until != 0 {
+		t.Fatal("expired lease survived startup")
+	}
+}
+
+func TestDeskIsolation(t *testing.T) {
+	methods := listMethods()
+	for _, op := range deskOps {
+		for prefix, room := range map[string]string{"desk_a_": "", "desk_b_": "B"} {
+			name := prefix + op
+			if _, ok := methods[name]; !ok || methods[name]["room"] != nil {
+				t.Fatal(name)
+			}
+			action, r, ok := bindDesk(name, request{Revision: "1"})
+			if !ok || action != op || r.Room != room || r.Revision != "1" {
+				t.Fatal(name)
+			}
+			if _, _, ok = bindDesk(name, request{Room: "B"}); ok {
+				t.Fatal("room override")
+			}
+		}
+	}
+	if _, _, ok := bindDesk("desk_a_telemetry", request{}); ok {
+		t.Fatal("unexpected capability")
+	}
+}

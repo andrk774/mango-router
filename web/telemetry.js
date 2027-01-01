@@ -179,6 +179,7 @@ const Telemetry = (() => {
     }
     if (!data) return;
     latest = compare(data, previous?.data);
+    latest.duration = previous ? delta : null;
     if (latest.channels.some((c) => c.air))
       history.push({ now, channels: latest.channels });
     if (history.length > 60) history.shift();
@@ -348,6 +349,11 @@ const Telemetry = (() => {
     showPanel,
     stamp,
     demoSample,
+    clientMbps(mac) {
+      const matched=latest?.clients.filter(c=>c.mac===mac);
+      if(!latest?.duration || matched.length!==1 || matched[0].bytes===null || Date.now()-previous.at>70000)return null;
+      return matched[0].bytes*8/(latest.duration*1000);
+    },
     reset() {
       previous = null;
       latest = null;

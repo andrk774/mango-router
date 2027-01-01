@@ -134,6 +134,7 @@ const Planner = (() => {
       ...(!stock ? [["mobile", "Тарифы"]] : []),
       ["qos", "Скорость"],
       ["paths", "Маршруты"],
+      ["measure", "Измерения"],
     ];
     return (
       '<p class="hint"><span class="local">Локальный расчёт · ' +
@@ -370,7 +371,14 @@ const Planner = (() => {
       ) +
       (stock ? "" : mobileForm()) +
       speedForm() +
-      routeForm(sampleDevice)
+      routeForm(sampleDevice) +
+      pack("measure",card("Разбор измерений",
+        '<label>Задача<select id="measureKind"></select></label>' +
+        '<p id="measureHint"></p>' +
+        '<label>Данные JSON · сначала показан пример<textarea id="measureInput" spellcheck="false" rows="12" maxlength="120000"></textarea></label>' +
+        p("Используйте условные метки. Не вводите пароли и персональные данные. Обработка выполняется в браузере.") +
+        tools(button("measureRun","Рассчитать",true),button("measureExample","Вернуть пример"),'<button type="button" id="measureSave" disabled>Скачать результат</button>'),
+        "measureResult",true))
     );
   }
   function panel(id, calc) {
@@ -1275,7 +1283,7 @@ const Planner = (() => {
       el.hidden = el.dataset.section !== tab;
     for (const b of shell.querySelectorAll("[data-planner]"))
       b.setAttribute("aria-pressed", String(tab === b.dataset.planner));
-    ({ lan, access, radio, rooms: floor, mobile, qos: speed, paths })[tab]();
+    ({ lan, access, radio, rooms: floor, mobile, qos: speed, paths, measure:()=>{} })[tab]();
   }
   async function loadImage() {
     const owner = model,
@@ -1538,6 +1546,7 @@ const Planner = (() => {
       shell = document.createElement("div");
       shell.className = "plan";
       shell.innerHTML = layout();
+      Measurements.mount(shell);
       shell.addEventListener("click", (e) => {
         try {
           command(e);

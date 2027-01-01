@@ -27,19 +27,32 @@ with sync_playwright() as pw:
        window.changes=[]
        new MutationObserver(()=>window.changes.push(region.textContent)).observe(region,{childList:true})
     }""")
+
+    p.evaluate("()=>{for(const up of [false,true,false,null,false]){state.wan.up=up;render()}}")
+    expect(q("#wanStatus")).to_have_text("WAN отключён")
+    assert p.evaluate("changes")==["WAN отключён"]
+    p.evaluate("changes=[]")
     for up,symbol,word in [(True,"✓","активен"),(False,"!","отключён"),(None,"?","неизвестен"),(True,"✓","активен")]:
         p.evaluate("x=>{state.wan.up=x; render()}",up)
         expect(q(".title .stateMark")).to_have_text(symbol)
         expect(q(".title .tag")).to_contain_text(word)
+        expect(q("#wanStatus")).to_contain_text(word)
         p.evaluate("()=>{for(let i=0;i<5;i++){state.wan.rx+=1000;updateSamples();render()}}")
     assert p.evaluate("window.anchor === document.activeElement && window.anchor.isConnected")
-    assert p.evaluate("changes")==["WAN отключён","Статус WAN неизвестен","WAN активен"]
+    assert p.evaluate("changes")==["WAN активен","WAN отключён","Статус WAN неизвестен","WAN активен"]
+    p.evaluate("connected=false")
     tree=cdp.send("Accessibility.getFullAXTree")["nodes"]
     live=[n for n in tree if n.get("role",{}).get("value")=="status"]
     assert any(any(prop["name"]=="live" and prop["value"]["value"]=="polite" for prop in n.get("properties",[])) for n in live)
+    def wait_model(model):
+        for _ in range(120):
+            if p.evaluate("m=>stock===(m==='be')&&!busy",model):
+                return
+            p.wait_for_timeout(50)
+        raise AssertionError(model)
     for model in ("ax","be"):
         action(model)
-        p.wait_for_function("m=>stock===(m==='be')&&!busy",arg=model)
+        wait_model(model)
         p.evaluate("connected=false")
         for dark in range(2):
             action("theme")
@@ -54,7 +67,7 @@ with sync_playwright() as pw:
                     assert not q("[data-trace=down]").get_attribute("stroke-dasharray")
                     assert q(".sampleLine.broken").evaluate("n=>getComputedStyle(n).borderTopStyle")=="dashed"
     action("ax")
-    p.wait_for_function("!stock&&!busy")
+    wait_model("ax")
     p.evaluate("""()=>{
        connected=false
        const a=Telemetry.demoSample(10,state.devices), b=Telemetry.demoSample(20,state.devices)

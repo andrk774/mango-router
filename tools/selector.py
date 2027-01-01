@@ -42,7 +42,7 @@ def inspect(path):
                 or "<!-- Mango Router 0.1.0 Preview | xiaomi_ax3600 | OpenWrt 25.12.7 -->" not in archive.read("AX3600.md").decode().splitlines()
                 or IMAGE not in archive.read("AX3600.md").decode()
                 or meta.get("mango_bundle") != {
-                    "version":"0.1.0 Preview", "board":"xiaomi_ax3600",
+                    "version":"0.1.0 Preview", "board":"xiaomi_ax3600", "profile":"ax3600",
                     "image":expected[IMAGE], "guide":expected["AX3600.md"],
                     "manifest":expected["ax3600.manifest"]
                 }

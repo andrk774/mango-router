@@ -1084,3 +1084,19 @@ button.primary {
 .miniGuide input:not([type=checkbox]), .miniGuide select, .miniGuide textarea {background:var(--bg);color:inherit;display:block;width:100%;border-radius:10px;border:1px solid var(--line);padding:9px;min-width:0;max-width:100%}
 .meters [role=button],.rates [role=button]{cursor:help}
 @media(max-width:540px){.guideTabs,.guideActions{font-size:12px;gap:5px}.guideBtn{padding:9px}}
+
+.client .device-hint{display:none}
+.client:focus-within .device-hint{display:block;color:var(--text)}
+.client .icon{scroll-margin-block:6rem}
+.measureGrid [tabindex="0"]{outline:2px solid var(--ink);z-index:1}
+.measureGrid .inlineMeasure{padding:4px;scroll-margin-block:2rem;background:var(--mint);color:var(--text)}
+.wall{text-align:center;font-size:clamp(1.3rem,4vmin,4rem);padding:4vh 0}
+.wall p{color:var(--ink);background:var(--card);padding:.3em;border-radius:1rem;margin:.5em 0}
+.wall time{font-variant-numeric:tabular-nums}
+.wall time {font-weight:800;font-size:1.6em}
+.wall button {display:block;margin:auto;font-size:1rem}
+@media(max-height:460px) {
+  dialog:has(#countdown){padding:10px;max-height:95dvh}
+  dialog:has(#countdown) h2,#countdown {font-size:1.1rem;margin:3px 0}
+  #countdown + .actions {gap:5px;margin:5px 0}
+}

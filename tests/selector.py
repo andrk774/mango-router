@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
         )
         if not i:
             meta=json.loads(items["ax3600-metadata.json"])
-            meta["mango_bundle"]={"version":"0.1.0 Preview","board":"xiaomi_ax3600",
+            meta["mango_bundle"]={"version":"0.1.0 Preview","board":"xiaomi_ax3600","profile":"ax3600",
                 "image":sha256(items[IMAGE]).hexdigest(),
                 "guide":sha256(items["AX3600.md"]).hexdigest(),
                 "manifest":sha256(items["ax3600.manifest"]).hexdigest()}

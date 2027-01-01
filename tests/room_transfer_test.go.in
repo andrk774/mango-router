@@ -1,0 +1,138 @@
+// Loaded into guest only via "go test -overlay". Exercise the actual lease
+// transitions and room-scoped desk RPC dispatcher with in-memory radio gates.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDeskMove(t *testing.T) {
+	for _, from := range []string{"A", "B"} {
+		t.Run(from, func(t *testing.T) {
+			to := map[string]string{"A": "B", "B": "A"}[from]
+			now := time.Now().Unix()
+			until := now + 3600
+			rooms := map[string]*fixture{}
+			for _, room := range []string{"A", "B"} {
+				rooms[room] = &fixture{nowAt: now, saved: lease{Revision: random()}}
+			}
+			old, target := rooms[from], rooms[to]
+			start := old.saved.handle(old, "issue", request{Revision: old.saved.Revision, Until: until})
+			if start.Problem != "" || old.open != until {
+				t.Fatal("initial stay")
+			}
+			change := func(room string, revision int) map[string]any {
+				return map[string]any{"code": "DEMO", "room": room, "revision": revision, "start": now - 3600,
+					"end": until, "limit": 3, "guests": 2, "cancelled": false}
+			}
+			input := map[string]any{"plans": []any{map[string]any{"schema": "hotel-plan-1",
+				"changes": []any{change(from, 1), change(to, 2)}}},
+				"code": "DEMO", "previous": 1, "revision": 2, "cleanup": 0,
+				"sourceLease": old.saved.Revision, "targetLease": target.saved.Revision}
+			path := filepath.Join(t.TempDir(), "plans.json")
+			issues, checkouts := 0, 0
+			for step := 0; step < 2; step++ {
+				data, err := json.Marshal(input)
+				if err != nil || os.WriteFile(path, data, 0600) != nil {
+					t.Fatal("write plan")
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, "node", "../tools/room-transfer.cjs", path, "--pipe")
+				out, err := cmd.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				in, err := cmd.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd.Stderr = os.Stderr
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				scanner, writer := bufio.NewScanner(out), json.NewEncoder(in)
+				verified, status := false, ""
+				for scanner.Scan() {
+					if bytes.Contains(scanner.Bytes(), []byte(start.Key)) || (target.key != "" && bytes.Contains(scanner.Bytes(), []byte(target.key))) {
+						t.Fatal("key disclosure")
+					}
+					var envelope struct {
+						ID     int     `json:"id"`
+						Method string  `json:"method"`
+						Args   request `json:"args"`
+						Result struct {
+							Status  string         `json:"status"`
+							Pending map[string]any `json:"pending"`
+						} `json:"result"`
+					}
+					if err := json.Unmarshal(scanner.Bytes(), &envelope); err != nil {
+						t.Fatal(err)
+					}
+					if envelope.Result.Status != "" {
+						status = envelope.Result.Status
+						input["pending"] = envelope.Result.Pending
+						break
+					}
+					op, r, ok := bindDesk(envelope.Method, envelope.Args)
+					if !ok || !strings.HasPrefix(envelope.Method, "desk_") {
+						t.Fatal("unexpected RPC")
+					}
+					room := "A"
+					if r.Room == "B" {
+						room = "B"
+					}
+					if op == "checkout" {
+						checkouts++
+						if room != from || !verified || step == 0 || target.open != until {
+							t.Fatal("premature checkout")
+						}
+					}
+					if op == "issue" {
+						issues++
+						if room != to || old.open != until || step != 0 {
+							t.Fatal("wrong issue")
+						}
+					}
+					device := rooms[room]
+					response := device.saved.handle(device, op, r)
+					response.Room = r.Room
+					if op == "stay" {
+						count := 0
+						if room == to && step == 1 && target.open == until {
+							count = 1
+							verified = true
+						}
+						response.Connected = &count
+						response.Limit = 3
+					}
+					if response.Problem != "" {
+						t.Fatal(response.Problem)
+					}
+					if err := writer.Encode(map[string]any{"id": envelope.ID, "reply": response}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				in.Close()
+				if err := cmd.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				if step == 0 && (status != "waiting" || old.open != until || target.open != until || target.key == start.Key) {
+					t.Fatal("waiting for connection")
+				}
+				if step == 1 && (status != "moved" || old.open != 0 || old.key != "" || target.open != until || issues != 1 || checkouts != 1) {
+					t.Fatal("incomplete transfer")
+				}
+			}
+		})
+	}
+}

@@ -29,7 +29,8 @@ const Accounting = (() => {
         push(s.ap + "/" + s.mac, s.mac, "Wi-Fi", s.stats?.tx, s.stats?.rx);
     return out;
   }
-  function ledger() {
+  function ledger(capacity=32000) {
+    const lostDays=new Map();
     const records = new Map(),
       plans = new Map(),
       alerts = new Set();
@@ -76,8 +77,10 @@ const Accounting = (() => {
           stamp.at,
           Math.floor(stamp.minute / 60),
         ].join("/");
-        if (!records.has(slot) && records.size >= 32000) {
-          records.delete(records.keys().next().value);
+        if (!records.has(slot) && records.size >= capacity) {
+          const key=records.keys().next().value, evicted=records.get(key);
+          lostDays.set(evicted.plan,Math.max(lostDays.get(evicted.plan)??-Infinity,evicted.at));
+          records.delete(key);
           trimmed = true;
         }
         const row = records.get(slot) || {
@@ -96,11 +99,13 @@ const Accounting = (() => {
     function summary(name, t = Date.now()) {
       const c = plans.get(name);
       const fmtTime = (m) => String(m / 60).padStart(2, "0") + ":00";
-      return P.usage(records.values(), when(t).at, name, {
+      const stats=P.usage(records.values(), when(t).at, name, {
         ...c,
         begin: fmtTime(c.begin),
         end: fmtTime(c.end),
       });
+      stats.incomplete=lostDays.has(name)&&lostDays.get(name)>=stats.from;
+      return stats;
     }
     function notify(t) {
       const messages = [];
@@ -348,7 +353,7 @@ const Accounting = (() => {
           return (
             name +
             " · обновление " +
-            P.iso(m.to) +
+            P.iso(m.to) + (m.incomplete ? " · неполная сводка, часть периода вытеснена" : "") +
             " · платно " +
             mb(m.paid) +
             " · бесплатно " +

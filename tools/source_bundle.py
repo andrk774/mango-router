@@ -1,5 +1,6 @@
 """Source and binary ZIP recipes. Importing this module never publishes a build."""
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from hashlib import sha256
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -24,11 +25,19 @@ for folder in [
 
 def write_zip(name, mapping, out=root / "out"):
     target = out / ("Mango-Router-0.1.0-" + name + ".zip")
+    # Publish only after closing and validating the complete archive.
+    with TemporaryDirectory(dir=out) as tmp:
+        pending = Path(tmp) / target.name
+        _write(pending, mapping)
+        pending.replace(target)
+    return target
+
+def _write(target, mapping):
     sums = []
     with ZipFile(target, "w", compression=ZIP_DEFLATED) as archive:
         for path, file in sorted(mapping.items()):
             data = file.read_bytes()
-            info = ZipInfo.from_file(file, arcname=path)
+            info = ZipInfo(path)
             mode = (
                 0o755
                 if path
@@ -43,10 +52,12 @@ def write_zip(name, mapping, out=root / "out"):
             info.external_attr = (0o100000 | mode) << 16
             archive.writestr(info, data, compress_type=ZIP_DEFLATED)
             sums.append(f"{sha256(data).hexdigest()}  {path}\n")
-        archive.writestr("SHA256SUMS", "".join(sums))
+        archive.writestr(ZipInfo("SHA256SUMS"), "".join(sums))
     with ZipFile(target) as archive:
-        assert archive.testzip() is None
+        if archive.testzip() is not None:
+            raise ValueError("Нарушена целостность архива")
         for line in archive.read("SHA256SUMS").decode().splitlines():
             digest, member = line.split("  ", 1)
-            assert sha256(archive.read(member)).hexdigest() == digest
+            if sha256(archive.read(member)).hexdigest() != digest:
+                raise ValueError("Файл архива изменился")
     print("Verified", target.name, target.stat().st_size)

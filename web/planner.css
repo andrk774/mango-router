@@ -255,3 +255,25 @@ dialog:has(.plan) {
     font-size: 13px;
   }
 }
+
+#measureInput, #measureResult pre {
+  font: 13px/1.45 ui-monospace, monospace;
+  overflow: auto;
+  white-space: pre-wrap;
+  max-height: 44dvh;
+  overflow-wrap: anywhere;
+}
+#measureInput { height: 15em }
+.measureGrid { display:grid; grid-template-columns:repeat(24,1fr); gap:2px }
+.measureGrid span { min-height:12px;text-align:center;line-height:1 }
+@media (prefers-reduced-motion: reduce) {
+  *,*::after,*::before { scroll-behavior:auto!important;animation:none!important;transition:none!important }
+}
+
+.port-diagram{display:flex;flex-wrap:wrap;gap:.8rem;align-items:start}
+.port-diagram details{flex:1 0 8rem;overflow-wrap:anywhere;padding:10px;border:2px solid currentColor;border-radius:10px}
+.port-diagram summary{cursor:pointer}
+.port-diagram summary:before{content:"";display:block;margin:0 auto 5px;width:2rem;height:1.5rem;background:currentColor;clip-path:polygon(0 0,100% 0,100% 75%,72% 75%,72% 100%,28% 100%,28% 75%,0 75%)}
+.port-diagram .missing{border-style:dashed;color:#b64212}
+.measureGrid .inlineMeasure{grid-column:1/-1;height:auto;overflow-wrap:anywhere;font-size:1rem}
+.peak-label,.device-hint{display:block;overflow-wrap:anywhere;font-weight:bold}

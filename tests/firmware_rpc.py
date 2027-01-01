@@ -68,6 +68,7 @@ int main(int argc, char **argv) {
         "config login\n option username 'fixture'\n option password '"
         + pw
         + "'\n list read '*'\n list write '*'\n"
+        + "".join(f"config login\n option username 'desk{room}'\n option password '{pw}'\n list write 'mango-desk-{room}'\n" for room in ("a","b"))
     )
     (fs / "etc/config/wireless").write_text(
         "config wifi-device 'radio0'\n option disabled '1'\n option band '2g'\nconfig wifi-iface 'ap'\n option ssid 'old'\n option device 'radio0'\n option mode 'ap'\n"
@@ -113,13 +114,17 @@ int main(int argc, char **argv) {
     start("sbin/ubusd", "-s", sock)
     assert (fs / sock[1:]).is_socket()
     start("sbin/rpcd", "-s", sock)
+    # Under parallel emulation rpcd can be alive while discovering plug-ins.
+    cli=next("/"+k for k in ("bin/ubus","sbin/ubus","usr/bin/ubus") if (fs/k).exists())
+    subprocess.run([*q,cli,"-s",sock,"-t","20","wait_for","session","uci","mango"],
+                   cwd=fs,check=True,timeout=25)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         addr = "127.0.0.1:" + str(s.getsockname()[1])
     start("usr/sbin/uhttpd", "-f", "-p", addr, "-h", "/www", "-u", "/ubus", "-U", sock)
     opener = build_opener(ProxyHandler({}))
 
-    def call(id, obj, meth, params):
+    def call(id, obj, meth, params, denied=False):
         data = json.dumps(
             dict(jsonrpc="2.0", id=9, method="call", params=[id, obj, meth, params])
         ).encode()
@@ -132,11 +137,11 @@ int main(int argc, char **argv) {
             timeout=3,
         )
         res = json.loads(r.read())
-        if obj in {"uci", "mango"} and id == "0" * 32:
+        if denied or (obj in {"uci", "mango"} and id == "0" * 32):
             assert (
                 res.get("error", {}).get("code") == -32002
                 or res.get("result", [0])[0] == 6
-            )
+            ), (obj,meth,res.get("error",{}).get("code"),res.get("result",[None])[0])
             return
         assert "result" in res, (obj, meth, res.get("error", {}).get("code"))
         return res["result"]
@@ -154,6 +159,18 @@ int main(int argc, char **argv) {
         dict(username="fixture", password=secret, timeout=600),
     )
     token = res[1]["ubus_rpc_session"]
+    for room,other in (("a","b"),("b","a")):
+        auth=call("0"*32,"session","login",dict(username="desk"+room,password=secret,timeout=300))
+        desk=auth[1]["ubus_rpc_session"]
+        own=call(desk,"mango","desk_"+room+"_stay",{})[1]
+        assert own.get("room","") == ("" if room=="a" else "B")
+        assert own["revision"] and "key" not in own
+        for op in ("stay","checkout","issue","reissue","extend"):
+            call(desk,"mango","desk_"+other+"_"+op,{},denied=True)
+            call(desk,"mango",op,{},denied=True)
+        call(desk,"mango","telemetry",{},denied=True)
+        call(desk,"uci","get",dict(config="wireless"),denied=True)
+    print("PASS room-specific RPC methods, no other room, UCI or telemetry")
     # No WLAN or dynamic firewall exists in this filesystem.
     stay = call(token, "mango", "stay", {})
     assert stay[0] == 0 and stay[1]["problem"] == "setup", stay

@@ -1,8 +1,9 @@
 """Browser checks. All router responses in this file are test fixtures."""
 
-import mimetypes
 import json
+import mimetypes
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -165,6 +166,54 @@ class Fixture:
         )
 
 
+def wait_for_rpc(tab):
+    for _ in range(100):
+        if tab.evaluate("!busy && !pending"):
+            return
+        tab.wait_for_timeout(50)
+    raise AssertionError("RPC timeout")
+
+
+def check_observers(browser, count):
+    """Independent visible browser sessions. Advance timers without sleeping."""
+    start = datetime(2026, 12, 1, 11, tzinfo=UTC)
+    sessions, errors = [], []
+    try:
+        for _ in range(count):
+            tab = browser.new_page(service_workers="block")
+            fix = Fixture()
+            sessions.append((tab, fix))
+            tab.on("pageerror", lambda e: errors.append(str(e)))
+            tab.route("**/*", fix.serve)
+            tab.clock.install(time=start)
+            tab.clock.pause_at(start + timedelta(minutes=1))
+            tab.goto(origin + "/mango/")
+            tab.locator("#login").wait_for()
+            tab.fill("input[name=secret]", secret)
+            tab.evaluate("document.querySelector('#login').requestSubmit()")
+            tab.locator(".graph").first.wait_for()
+            wait_for_rpc(tab)
+            assert not tab.evaluate("document.hidden")
+            assert sum(m == "login" for _, m, _ in fix.calls) == 1
+        for tab, fix in sessions:
+            fix.calls.clear()
+            tab.clock.fast_forward(5000)
+            wait_for_rpc(tab)
+            assert sorted((obj, m) for obj, m, _ in fix.calls) == [
+                ("network.device", "status"), ("network.interface", "dump"), ("system", "info")
+            ], fix.calls
+            fix.calls.clear()
+            tab.clock.fast_forward(605000)
+            tab.locator("#login").wait_for()
+            tab.clock.fast_forward(30000)
+            assert [(obj, m) for obj, m, _ in fix.calls] == [("session", "destroy")]
+        assert not errors, errors
+        print("PASS independent observers, 5s polling and idle timeout", count)
+    finally:
+        for tab, _ in sessions:
+            tab.close()
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(
         executable_path=os.getenv("CHROMIUM") or ("/usr/bin/chromium" if Path("/usr/bin/chromium").exists() else None)
@@ -193,11 +242,7 @@ with sync_playwright() as pw:
         )
 
     def settled():
-        for _ in range(80):
-            if page.evaluate("!busy && !pending"):
-                return
-            page.wait_for_timeout(50)
-        raise AssertionError("RPC timeout")
+        wait_for_rpc(page)
 
     def edit():
         action("edit")
@@ -252,6 +297,7 @@ with sync_playwright() as pw:
     assert page.evaluate("household.notes.get('02:AC:F1:29:0B:00').linked.endsWith(':01')")
     action("refresh")
     visible(".pair")
+    assert "<img> Телефон" in page.locator("#speedCompare").inner_text()
     page.fill("#search","")
     action("unseen")
     assert not page.locator(".client").count()
@@ -267,7 +313,7 @@ with sync_playwright() as pw:
     example=json.loads(raw)
     assert example["events"] and example["rates"]
     example["events"][0]["ms"]=-1
-    page.set_input_files("#compareWan",dict(name="incident.json",mimeType="application/json",buffer=json.dumps(example).encode()))
+    page.set_input_files("#compareWan",{"name": "incident.json", "mimeType": "application/json", "buffer": json.dumps(example).encode()})
     page.wait_for_selector('#readWan:has-text("Отклонено записей · 1")')
     action("close")
     action("report")
@@ -285,7 +331,11 @@ with sync_playwright() as pw:
         "schema":"mango-router-report-v1","model":"BE7000","wan":"unknown",
         "uptime_minutes":None,"memory_percent":None,"client_count":None}
     action("close")
-    action("probe")
+    action("wall")
+    visible("main.wall time")
+    assert "Резерв" in page.locator(".wall").inner_text() and not page.locator("[data-device]").count()
+    action("wall")
+    page.keyboard.press("Alt+Shift+L")
     assert not page.locator("[name=consent]").is_checked()
     page.click("#diagnose button")
     assert "Не запрашивался" in page.locator("#probeResult").inner_text()
@@ -490,6 +540,12 @@ with sync_playwright() as pw:
     fix.broken = False
     edit()
     visible("#countdown")
+    old_viewport=page.viewport_size
+    page.set_viewport_size({"width":320,"height":290})
+    for selector in ("#countdown",'[data-choice="no"]'):
+        bounds=page.locator(selector).bounding_box()
+        assert bounds and bounds["y"]>=0 and bounds["y"]+bounds["height"]<=290, bounds
+    page.set_viewport_size(old_viewport)
     assert fix.calls[-3][2]["values"] == {
         "ssid": "Дом",
         "disabled": "0",
@@ -511,6 +567,24 @@ with sync_playwright() as pw:
     settled()
     idx = next(i for i, c in enumerate(fix.calls) if c[1] == "rollback")
     assert fix.calls[idx + 1] == ("uci", "revert", {"config": "firewall"})
+    # Simulate a lost response to confirm. Never retry the write. On login
+    # the stored non-secret projection is checked against a fresh UCI read.
+    page.evaluate("""()=>{
+      const send=backend.rpc.bind(backend);
+      backend.rpc=async(o,m,a)=>{if(m==='confirm')throw Error('network');return send(o,m,a)}
+    }""")
+    edit()
+    visible("#countdown")
+    assert page.evaluate("!JSON.stringify(backend.review).includes('12345678')")
+    page.click('[data-choice="yes"]')
+    visible("#login")
+    assert "потерян" in page.inner_text("#login [role=alert]")
+    assert page.evaluate("unresolvedChange.rows.length>0")
+    page.evaluate("unresolvedChange.after=Date.now()-1")
+    login()
+    visible(".graph")
+    assert page.evaluate("unresolvedChange===null")
+    assert "прежним" in page.inner_text("#toast")
     page.evaluate("()=>{const apply=backend.apply.bind(backend);backend.apply=async(...a)=>{await apply(...a);backend.deadline=Date.now()-1}}")
     edit()
     visible("#login")
@@ -548,5 +622,7 @@ with sync_playwright() as pw:
     action("logout")
     visible("#login")
     assert not errors, errors
+    for count in (1, 5):
+        check_observers(browser, count)
     browser.close()
     print("PASS simulated BE7000 token, missing route & leases, no LuCI or writes")

@@ -95,7 +95,7 @@ const Policies = (() => {
     reserve: [
       "Мобильный резерв mwan3",
       "mwan3",
-      "Нужны настроенные WAN, работающий mwan3, контроль доступности и отсутствие общего правила выхода на мобильный WAN. Разрешает расходы по тарифу только после согласия.",
+      "Нужны два WAN с IPv4, работающий mwan3 и отсутствие других правил. При запуске и восстановлении основного канала выбранные адреса могут расходовать мобильный трафик до завершения проверки связи.",
     ],
   };
   function build(x, cfg, net = {}) {
@@ -343,21 +343,28 @@ const Policies = (() => {
         "Укажите отдельный резервный WAN",
       );
       for (const iface of ["wan", mobile]) {
+        const line = cfg[iface];
         check(
-          cfg[iface]?.[".type"] === "interface" &&
-            cfg[iface]?.enabled === "1" &&
-            words(cfg[iface].track_ip).some(Boolean),
-          "Нужны два WAN со слежением",
+          line?.[".type"] === "interface" &&
+            line.enabled === "1" &&
+            (line.family ?? "ipv4") === "ipv4" &&
+            Array.isArray(line.track_ip) &&
+            line.track_ip.length > 0 &&
+            line.track_ip.every((target) => typeof target === "string" && /^\S+$/.test(target)),
+          "Нужны два WAN со слежением по IPv4 и списками адресов",
         );
+        numbers(line.reliability ?? "1", 1, new Set(line.track_ip).size);
+        numbers(line.down ?? "5", 1, 100);
       }
       check(
-        !list(cfg, "rule").some((r) => r.enabled !== "0"),
+        // mwan3 2.12 iterates every rule, even those with option enabled '0'.
+        !list(cfg, "rule").length,
         "Уже есть правила mwan3. Сначала проверьте их в LuCI",
       );
       const target = numbers(x.stability, 30, 3600);
       // mwan3 waits up successful checks separated by recovery_interval.
       const interval = numbers(
-        cfg.wan.recovery_interval || cfg.wan.interval,
+        cfg.wan.recovery_interval ?? cfg.wan.interval ?? "10",
         1,
         600,
       );
@@ -368,7 +375,8 @@ const Policies = (() => {
         config: pkg,
         section: "wan",
         type: "interface",
-        values: { up: String(up), recovery_interval: interval },
+        // With the default "online", ifup bypasses the successful probe count.
+        values: { initial_state: "offline", up: String(up), recovery_interval: interval },
       });
       edit("mango_primary", "member", {
         interface: "wan",
@@ -414,14 +422,16 @@ const Policies = (() => {
   async function commit(api, x, preview, state) {
     const pkg = kinds[x.kind][1];
     return api.apply(pkg, async () => {
-      const cfg = await api.config(pkg);
       const fresh = await api.snapshot();
+      // Read the edited package last, after slower network discovery.
+      const cfg = await api.config(pkg);
       const edits = build(x, cfg, fresh.profileNet);
       check(
         JSON.stringify(edits) === JSON.stringify(preview) &&
           JSON.stringify(state) === JSON.stringify(capture(cfg, edits)),
         "Настройки изменились. Обновите предварительный просмотр.",
       );
+      api.review=publicChange(pkg,cfg,edits);
       for (const { action, config, section, type, values } of edits) {
         const args =
           action === "add"
@@ -508,15 +518,35 @@ const Policies = (() => {
     ${group("vpn reserve", clients)}
     ${group("vpn", field("wg", "Интерфейс WireGuard", net.tunnels?.[0]) + '<label>При обрыве<select name="fallback"><option value="block">Остановить</option><option value="wan">Разрешить прямой WAN</option></select></label><label class="inline"><input type="checkbox" name="work" checked> Рабочий профиль</label>')}
     ${group("reserve", field("mobile", "Интерфейс резервного WAN", demo ? "wwan" : "") + field("stability", "Стабильная связь перед возвратом, с", "120") + '<p>Ограничения касаются только IPv4 из LAN. Отдельно проверьте IPv6, трафик самого роутера и шлюз по умолчанию.</p><label class="inline"><input type="checkbox" name="cost"> Согласен с расходами на мобильный трафик</label>')}
-    <button id="axPreview" type="button">Предпросмотр</button><pre id="axSummary" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+    <style>@media print{
+      body:has(#axSheet) > :not(#modal),#modal:has(#axSheet) > :not(form),#axProfile > :not(#axSheet){display:none!important}
+      #modal:has(#axSheet){position:static;width:100%;max-height:none;overflow:visible;background:white;border:none;box-shadow:none}
+      #modal::backdrop{background:white}
+      #axSheet{display:block!important;white-space:pre-line;color:black;font:14pt/1.6 sans-serif}
+    }</style>
+    <button id="axPreview" type="button">Предпросмотр</button><div id="axChoices"></div><pre id="axSummary" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+    <label>Ответственный за проверку<select id="axOwner"><option>Оператор</option><option>Старший смены</option><option>Администратор</option></select></label>
+    <button type="button" disabled id="axPrint">Печать карты без адресов</button>
+    <div hidden id="axSheet"></div>
     <p role="alert"></p>${demo ? "" : '<button class="primary" id="axApply" type="button" disabled>Применить на 90 секунд</button>'}
    </form>`,
     );
     const f = $("#axProfile");
     let nonce = 0;
+    function reset() {
+      if (!demo) {
+        $("#axApply").disabled = true;
+        $("#axApply").onclick = null;
+      }
+      $("#axSummary").textContent = $("#axSheet").textContent = "";
+      $("#axPrint").disabled = true;
+      f.querySelector("[role=alert]").textContent = "";
+    }
     function clear() {
       nonce++;
-      if (!demo) $("#axApply").disabled = true;
+      reset();
+      $("#axChoices").replaceChildren();
+      $("#axChoices").oninput = $("#axOwner").oninput = null;
       const k = f.elements.kind.value;
       for (const el of f.querySelectorAll("[data-control]"))
         el.hidden = !el.dataset.control.split(" ").includes(k);
@@ -537,27 +567,60 @@ const Policies = (() => {
       try {
         const cfg = demo ? demoConfig(pkg) : await backend.config(pkg);
         if (!f.isConnected || ticket !== nonce) return;
-        const edits = build(x, cfg, net),
-          before = capture(cfg, edits);
-        $("#axSummary").textContent = edits
-          .map(
-            ({ config, section, values }, i) =>
-              config +
-              "." +
-              section +
-              "\n" +
-              Object.entries(values)
-                .map(([k, v]) => k + " · " + (before[i][k] ?? "—") + " → " + v)
-                .join("\n"),
-          )
-          .join("\n\n");
-        if (!demo) {
-          $("#axApply").disabled = false;
-          $("#axApply").onclick = () => {
-            if (ticket === nonce && f.isConnected)
-              change(() => commit(backend, x, edits, before));
-          };
+// Client choices regenerate the typed profile, including all shared prerequisites.
+        const all = build(x, cfg, net);
+        const choices = $("#axChoices"), owner = $("#axOwner"), print = $("#axPrint");
+        const family = x.kind === "family";
+        const clients = all.flatMap(e => family && e.type === "mac" ? [e.values.mac] :
+          x.kind === "reserve" && e.values.use_policy === "mango_auto" ? [e.values.src_ip.split("/")[0]] : []);
+        if (clients.length > 1)
+          choices.innerHTML = "<p>Клиенты для применения</p>" + clients.map(v =>
+            '<label class="inline"><input type="checkbox" checked>' + esc(v) + '</label>').join("");
+        const plan = {
+          dhcp: "dnsmasq · DHCP передаёт адрес DNS при обновлении аренды. Правила firewall не меняются.",
+          firewall: "firewall · проверить границы зон и разрешённый порт. DHCP и DNS не меняются.",
+          sqm: "SQM · проверить скорость в обоих направлениях.",
+          pbr: "PBR · проверить маршрут через туннель и поведение при обрыве.",
+          mwan3: "mwan3 · проверить резерв IPv4 и возврат основного канала.",
+        }[pkg];
+        function update() {
+          if (ticket !== nonce || !f.isConnected || pending) return;
+          const boxes = choices.querySelectorAll("input");
+          const selected = clients.filter((v,i)=>!boxes.length || boxes[i].checked);
+          reset();
+          if (clients.length && !selected.length) {
+            errMsg(Error("Выберите хотя бы одного клиента."));
+            return;
+          }
+          const input = clients.length ? {...x,[family?"macs":"ips"]:selected.join(" ")} : x;
+          const edits = build(input,cfg,net), before = capture(cfg, edits);
+          const summary = "Секций UCI · " + edits.length + "\nЗатронутые службы · " + plan;
+          $("#axSummary").textContent = summary + "\n" + edits
+            .map(({config,section,values},i) => config+"."+section+"\n"+
+              Object.entries(values).map(([k,v])=> k+" · "+(before[i][k]??"—")+" → "+v).join("\n"))
+            .join("\n\n");
+          // Paper view is generated only from fixed labels. Never copy raw UCI or form values.
+          const role = ["Оператор","Старший смены","Администратор"][owner.selectedIndex];
+          $("#axSheet").textContent = "Mango Router · "+(demo?"Учебный план":"План смены")+
+            "\nОтветственный · "+role+"\n"+kinds[x.kind][0]+"\n"+summary+
+            "\nПроверить · "+kinds[x.kind][2]+"\n□ Сверить результат до подтверждения. При потере связи дождаться отката.";
+          print.disabled = false;
+          print.onclick = () => { if (!pending && ticket===nonce) window.print(); };
+          if (!demo) {
+            const apply = $("#axApply");
+            apply.disabled = false;
+            apply.onclick = () => {
+              if (ticket !== nonce || !f.isConnected || pending) return;
+              const fields = [...f.querySelectorAll("input,select,#axPreview,#axPrint")];
+              fields.forEach(el=>el.disabled=true);
+              change(()=>commit(backend,input,edits,before)).finally(()=>{
+                if(f.isConnected)fields.forEach(el=>el.disabled=false);
+              });
+            };
+          }
         }
+        choices.oninput = owner.oninput = event => {event.stopPropagation(); update();};
+        update();
       } catch (e) {
         if (f.isConnected && ticket === nonce) errMsg(e);
       }

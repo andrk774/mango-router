@@ -68,6 +68,10 @@ with TemporaryDirectory() as d:
             "FIT header and kernel size",
         )
         squash.write_bytes(tf.extractfile(prefix + "root").read())
+    from release_audit import check_xz
+    with squash.open("rb") as stream:
+        check_xz(stream.read(32))
+    print("OK AX3600 SquashFS v4 XZ")
     unsquash = host / "unsquashfs4"
     listing = run(unsquash, "-lln", squash).decode().splitlines()
     paths = {
@@ -137,15 +141,20 @@ with TemporaryDirectory() as d:
     endpoints, public = verify_tables(read_image(unsquash, squash), modules, lite=lite)
     check(endpoints == (12 if lite else 13), f"{endpoints} LuCI destinations including password setup")
     check(public == 3, "anonymous RPC restricted to login, access and feature checks")
-    if not lite:
-        guide = (root / "docs/AX3600.md").read_bytes()
-        data["mango_bundle"] = {
-            "version":"0.1.0 Preview",
-            "board":"xiaomi_ax3600",
-            "image":digest,
-            "guide":hashlib.sha256(guide).hexdigest(),
-            "manifest":hashlib.sha256(manifest.read_bytes()).hexdigest(),
-        }
+    from release_audit import component_list
+    bom = folder / (image.name.removesuffix("-squashfs-sysupgrade.bin")+".bom.cdx.json")
+    info = component_list(bom)
+    check(bool(info["packages"]), "CycloneDX inventory")
+    (out / f"{variant}-licenses.json").write_text(json.dumps(info,indent=2)+"\n")
+    guide = (root / "docs/AX3600.md").read_bytes()
+    data["mango_bundle"] = {
+        "version":"0.1.0 Preview",
+        "board":"xiaomi_ax3600",
+        "profile":variant,
+        "image":digest,
+        "guide":hashlib.sha256(guide).hexdigest(),
+        "manifest":hashlib.sha256(manifest.read_bytes()).hexdigest(),
+    }
     (out / f"{variant}-metadata.json").write_text(json.dumps(data,indent=2)+"\n")
     shutil.copyfile(manifest, out / f"{variant}.manifest")
     shutil.copyfile(image, out / name)

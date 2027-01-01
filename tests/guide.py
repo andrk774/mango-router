@@ -146,6 +146,10 @@ with sync_playwright() as pw:
     assert q("#guestQR").evaluate("c=>c.toDataURL().length>2000")
     html=download("#guestCard")
     assert key not in html and "localhost" not in html and "Mango-Guest" in html
+    q("#guestLang").select_option("en")
+    english=download("#guestCard")
+    assert key not in english and 'lang="en"' in english and "Until" in english
+    assert "Памятка" in q("#guestCard").inner_text()
     click("#guestBytes")
     contains("frontDesk","МиБ")
     click("#remindMe")

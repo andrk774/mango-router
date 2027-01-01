@@ -50,6 +50,37 @@ with sync_playwright() as pw:
         expect(q(".plan")).to_be_visible()
 
     enter()
+    tab("measure")
+    import json
+    assert q("#measureKind option").count()==20
+    for item in q("#measureKind option").evaluate_all("nodes=>nodes.map(n=>n.value)"):
+        q("#measureKind").select_option(item)
+        q("#measureRun").click()
+        result=json.loads(q("#measureResult pre").inner_text())
+        assert result,item
+        assert page.evaluate("modal.scrollWidth <= modal.clientWidth+1"),item
+        if item=="iot":
+            with page.expect_download() as saved:
+                q("#measureSave").click()
+            assert json.loads(saved.value.path().read_text())["trace"]["events"][0]["sent"]==2
+        if item=="vlan":
+            q(".port-diagram summary").first.click()
+            assert "С тегом" in q(".port-diagram").inner_text()
+        if item=="traffic":
+            expect(q(".peak-label")).to_contain_text("Пик")
+            q(".measureGrid span").first.click()
+            expect(q(".inlineMeasure")).to_contain_text("ч")
+            q(".measureGrid [role=button]").first.press("ArrowRight")
+            expect(q(".inlineMeasure")).to_contain_text("1 ч")
+            q(".inlineMeasure").evaluate("n=>n.remove()")
+            assert q(".measureGrid span").count()==7*24
+    q("#measureInput").fill("{")
+    q("#measureRun").click()
+    expect(q("#measureResult")).to_contain_text("JSON")
+    assert q("#measureSave").is_disabled()
+    q("#measureExample").click()
+    q("#measureRun").click()
+    assert q("#measureSave").is_enabled()
     tab("lan")
     check("capacity", "8 из 200")
     check("leases","ч")
@@ -95,7 +126,7 @@ with sync_playwright() as pw:
     tab("rooms")
     screenshot=page.screenshot()
     q("#plfloorfile").set_input_files(dict(name="local.png",mimeType="image/png",buffer=screenshot))
-    page.wait_for_function("document.querySelector('#plfloor').height===800")
+    expect(q("#plfloor")).to_have_js_property("height",800)
     q("#plfloor").click(position={"x":40,"y":75})
     choose("phase","1")
     fill("signal","-53")
@@ -103,6 +134,8 @@ with sync_playwright() as pw:
     check("roomstats","+15 дБ")
     press("undo")
     assert "+15" not in q("#plroomstats").inner_text()
+    q("#plfloorfile").set_input_files(dict(name="local.png",mimeType="image/png",buffer=page.screenshot()))
+    expect(q("#plroomstats")).to_contain_text("Добавьте первое измерение")
     tab("mobile")
     fill("today","2026-02-21")
     press("historyExample")
@@ -184,4 +217,4 @@ with sync_playwright() as pw:
     assert not errors,errors
     assert not remote,remote
     browser.close()
-    print("AX3600 and BE7000 planner · all seven sections, no requests, clear on switch OK")
+    print("AX3600 and BE7000 planner · eight sections and 20 offline measurements, no requests, clear on switch OK")

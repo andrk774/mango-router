@@ -65,6 +65,7 @@ try {
 } catch {}
 document.documentElement.classList.toggle("dark", dark);
 function toast(message) {
+  if(wall)return;
   const el = $("#toast");
   clearTimeout(toastTimer);
   el.hidden = false;
@@ -133,9 +134,13 @@ const household = {
       const d=entries.find(x=>x.mac===mac);
       return `<div><b>${esc(this.notes.get(mac)?.name||d?.name||"Нет записи")}</b><br>${esc(mac)}<br>${esc(d?.ip||"IP неизвестен")}<br>${state.blocked?.includes(mac)?"WAN запрещён":"Статус по DHCP"}</div>`;
     });
+    const speeds=[...this.compare].map(mac=>{
+      const d=entries.find(x=>x.mac===mac), speed=stock?null:Telemetry.clientMbps(mac);
+      return esc(this.notes.get(mac)?.name||d?.name||mac)+" · "+(speed===null?"нет замера":fmt(speed,3)+" Мбит/с");
+    });
     return `<div class="seg" style="display:flex;flex-wrap:wrap"><button data-action="unseen" aria-pressed="${this.onlyNew}">Новые с начала сеанса · ${unseen.length}</button>
     <button data-action="known" ${unseen.length?"":"disabled"}>Все знакомы</button>${pinned.length?'<button data-action="unpin">Снять сравнение</button>':""}</div>
-    ${pinned.length?`<div class="pair">${pinned.join("")}</div>`:""}
+    ${pinned.length?`<p id="speedCompare"><b>Wi-Fi · приём и передача</b><br>${speeds.join("<br>")}</p><div class="pair">${pinned.join("")}</div>`:""}
     ${[...address].filter(([,macs])=>macs.size>1).map(([ip,macs])=>`<p class="warning">Проверьте совпадение IP · ${esc(ip)} · ${esc([...macs].join(", "))}</p>`).join("")}
     ${[...groups].map(([room,items])=>`<p><b>${esc(room)}</b> · ${esc(items.join(", "))}</p>`).join("")}`;
   },
@@ -362,6 +367,49 @@ function filtered() {
         (/^[a-f0-9]{4,12}$/i.test(search) && d.mac?.replaceAll(":","").toLowerCase().endsWith(search.toLowerCase())),
     );
 }
+function octets(ip) {
+  const a=String(ip).split(".");
+  return a.length===4&&a.every(n=>/^([1-9]\d?\d?|0)$/.test(n)&&+n<256)?a.join(" точка "):"";
+}
+const ipText=ip=>octets(ip)?`<span aria-hidden="true">${ip}</span><span class="sr-status">${octets(ip)}</span>`:esc(ip);
+function readButton(ip,lan) {
+  const parts=String(lan).split("/"),bits=parts[1];
+  let text=octets(ip),note="";
+  if(parts.length===2&&octets(parts[0])&&/^(?:[12]?\d|3[0-2])$/.test(bits)){
+    const mask=[0,8,16,24].map(n=>256-2**(8-Math.min(8,Math.max(0,bits-n)))).join(".");
+    text+=(text?". ":"")+"Маска локальной сети "+octets(mask);
+    note="<p>Маска LAN · "+mask+"</p>";
+  }
+  return text?note+`<button class="link" data-action="read" data-say="${text}">Читать по частям</button>`:"";
+}
+let speaking;
+function quiet(){
+  if(speaking) speechSynthesis.cancel();
+  speaking=null;
+}
+function readAddress(button){
+  quiet();
+  const text=button.dataset.say;
+  if(!modal.open)show("Чтение адреса","<output id=spoken></output>");
+  if(!$("#spoken"))button.insertAdjacentHTML("afterend","<output id=spoken></output>");
+  const out=$("#spoken");
+  const voice=window.speechSynthesis?.getVoices().find(v=>v.localService&&/^ru(-|$)/i.test(v.lang));
+  out.textContent=text;
+  if(!voice){
+    const hint=document.createElement("small");
+    hint.textContent=" Локальный русский голос недоступен. Используйте экранный диктор.";
+    out.append(hint);
+    return;
+  }
+  try{
+    speaking=new SpeechSynthesisUtterance(text);
+    speaking.voice=voice;
+    speaking.lang="ru-RU";
+    speaking.rate=.85;
+    out.setAttribute("aria-live","off");
+    speechSynthesis.speak(speaking);
+  }catch{quiet()}
+}
 function rows(full) {
   const list = filtered();
   return (
@@ -370,10 +418,10 @@ function rows(full) {
       .map((d) => {
         const blocked = state.blocked?.includes(d.mac);
         return `<div class="client ${full ? "wide" : ""}"><span class="tile">${icon(deviceIcon(d.name), 19)}</span>
- <div class="device"><b>${esc(household.notes.get(d.mac)?.name||d.name)}${d.expiry!=null&&d.expiry<=Date.now()&&!d.sources?.includes("Wi-Fi")?" · Статус неизвестен":""}</b><small>${esc(d.ip)}</small></div><span class="ip">${esc(d.ip)}</span>
+ <div class="device"><b>${esc(household.notes.get(d.mac)?.name||d.name)}${d.expiry!=null&&d.expiry<=Date.now()&&!d.sources?.includes("Wi-Fi")?" · Статус неизвестен":""}</b><small>${ipText(d.ip)}</small><span class="device-hint" id="source${d.i}">${esc(Telemetry.reason(d))}</span></div><span class="ip">${ipText(d.ip)}</span>
  ${full ? `<span class="mac">${esc(d.mac)}</span>` : ""}
  ${blocked ? tag("Блокировка", false) : state.blocked ? `<span class="allow">${icon("ShieldCheck", 16)} Без запрета</span>` : ""}
- <button class="icon" data-action="details" data-id="${d.i}" aria-label="Сведения об устройстве ${esc(d.name)}">${icon("ChevronRight", 18)}</button></div>`;
+ <button class="icon" data-action="details" data-device="${esc(validMac(d.mac)?d.mac:d.ip)}" data-id="${d.i}" aria-label="Сведения об устройстве ${esc(d.name)}" aria-describedby="source${d.i}" aria-haspopup="dialog">${icon("ChevronRight", 18)}</button></div>`;
       })
       .join("") ||
     `<p>${state.devices == null ? "Таблица DHCP недоступна." : search ? "Ничего не найдено." : "Нет выданных адресов."}</p>`
@@ -410,8 +458,8 @@ function wifi(full = false) {
  }
  <div class="hint">${icon(stock ? "LockKeyhole" : "ShieldCheck", 18)}<span>${stock ? "Надстройка работает только на чтение." : "При потере связи изменения отменятся через 90 секунд."}</span></div></section>`;
 }
-function details(title, lines) {
-  return `<section class="card"><h2>${title}</h2><dl>${lines.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></section>`;
+function details(title, lines,after="") {
+  return `<section class="card"><h2>${title}</h2><dl>${lines.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>${after}</section>`;
 }
 function links(title, items) {
   if (stock)
@@ -472,10 +520,13 @@ function content() {
           ...(stock && w.name?.startsWith("br") ? [["Мост", "Счётчик может включать локальный трафик."]] : []),
           ["Получено", bytes(w.rx)],
           ["Отправлено", bytes(w.tx)],
-        ]) +
+        ],stock?"":readButton(w.ip,state.profileNet?.lan)) +
         `<section class="card"><h2>Диагностика связи</h2>
           <p>Проверим ответ роутера, состояние линии и маршрут. ${stock ? "На BE7000 доступны только локальные сведения." : "При наличии шлюза отправим ему один запрос ICMP."}</p>
-          <button class="primary" data-action="probe">Проверить подключение</button>
+          <button class="primary" data-action="quickprobe">Проверить подключение</button>
+          <button class="link" data-action="probe" aria-keyshortcuts="Alt+Shift+L">Выбрать параметры проверки</button>
+          <button class="link" data-action="wall">Настенный экран</button>
+          <p>Команда «Проверить подключение» запускает проверку без баланса. Alt + Shift + L открывает параметры.</p>
           <p>Файл для поддержки без имён, адресов, паролей и баланса.</p>
           <button data-action="report" class="primary" ${failure ? "disabled" : ""}>Просмотреть отчёт</button><button class="link" data-action="incident">Журнал WAN</button></section>` +
         links("Сетевые модули", [
@@ -505,6 +556,8 @@ function content() {
               " МиБ",
           ],
           ["Нагрузка за минуту", fmt(state.load, 2)],
+          ...(stock && state.cores>0 ? [["На одно ядро из "+state.cores,fmt(state.load/state.cores,3)]]:[]),
+          ...(stock && Number.isFinite(state.readMs) ? [["Сбор данных",fmt(state.readMs/(slowPoll?300:50),2)+" % интервала"+(state.readMs>2500&&!slowPoll?" · включите экономный режим":"")]]:[]),
         ]) +
         `<section class="card"><h2>Наблюдение</h2><p>Автообновление каждые ${slowPoll ? 30 : demo ? 3 : 5} с в открытой вкладке.</p>
          <button class="primary" data-action="poll">${slowPoll ? "Обычный режим" : "Экономный режим"}</button></section>` +
@@ -526,10 +579,46 @@ function nav() {
     )
     .join("")}</nav>`;
 }
-let previousHeader;
+let previousHeader, wanAnnouncement, lastAnnouncement, wall=false;
+let wallClock, spare;
+function setTime(){
+  const clock=$(".wall time");
+  if(clock)clock.textContent=new Date().toLocaleTimeString("ru-RU");
+}
+function announceWAN(status) {
+  const region=$("#wanStatus");
+  if (status===lastAnnouncement) return;
+  lastAnnouncement=status;
+  clearTimeout(wanAnnouncement);
+  if (!region.textContent) region.textContent=status;
+  else wanAnnouncement=setTimeout(()=>{
+    if (region.textContent!==status) region.textContent=status;
+  },350);
+}
+document.addEventListener("keydown", event=>{
+  if(event.code==="KeyL"&&event.altKey&&event.shiftKey&&!event.repeat&&!modal.open)
+    root.querySelector('[data-action="probe"]')?.click();
+  if (event.key==="Enter" && event.repeat && modal.open) event.preventDefault();
+},true);
 function render() {
   const w = state.wan;
   const status=failure?"Нет связи с роутером":w.up===true?"WAN активен":w.up===false?"WAN отключён":"Статус WAN неизвестен";
+  if(wall) {
+    if(!$(".wall")){
+      root.innerHTML='<main class="wrap wall"><time></time><p></p><p></p><p></p>'+
+        (demo?'<small>Демонстрация</small>':'')+'<button class="primary" data-action="wall">Вернуться к панели</button></main>';
+      setTime();
+    }
+    const [line,power,backup]=root.querySelectorAll(".wall p");
+    const link=failure?status:stock?(w.up==null?"нет данных":w.up?"есть маршрут IPv4":"нет маршрута IPv4"):
+      w.carrier===false?"нет сигнала WAN":status;
+    line.textContent="Линия · "+link;
+    power.textContent="Питание · "+(failure?"неизвестно":"роутер отвечает")+' (без датчика)';
+    const names=state.profileNet?.externalNames;
+    backup.textContent="Резерв · "+(failure||!spare||!names?"нет данных":names.includes(spare)?"есть маршрут":"маршрут не виден");
+    announceWAN(status);
+    return;
+  }
   const focused = document.activeElement;
   const sel =
     focused?.id === "search"
@@ -560,13 +649,26 @@ function render() {
     Array.from(root.querySelectorAll("[data-action]"))
       .find(
         (e) =>
-          e.dataset.action === focusBtn && e.dataset.id === focused.dataset.id,
+          e.dataset.action === focusBtn && (focused.dataset.device ?
+            e.dataset.device===focused.dataset.device : e.dataset.id === focused.dataset.id),
       )
       ?.focus({ preventScroll: true });
-  const region = $("#wanStatus");
-  if (region.textContent !== status) region.textContent = status;
+  announceWAN(status);
+}
+let unresolvedChange=null;
+async function reviewIfDue(epoch) {
+  if(!unresolvedChange || Date.now()<unresolvedChange.after || stock || demo)return;
+  const plan=unresolvedChange;
+  const now=await backend.config(plan.config);
+  if(epoch!==generation || plan!==unresolvedChange)return;
+  unresolvedChange=null;
+  toast(compareApplied(plan,now));
 }
 function login(message = "") {
+  wall=false;
+  clearTimeout(wanAnnouncement);
+  lastAnnouncement=undefined;
+  $("#wanStatus").textContent="";
   root.innerHTML = `<main class="login"><div class="card">${brand()}<h1>${esc(platform.model)}</h1>
  <p>${stock ? "Введите ключ, который надстройка показала при запуске. Доступ только для чтения." : "Войдите с паролем root от OpenWrt. При первом запуске задайте пароль в LuCI."}</p>
  <form id="login"><label>${stock ? "Временный ключ" : "Пароль администратора"}<input type="password" autocomplete="${stock ? "off" : "current-password"}" name="secret" required maxlength="256"></label>
@@ -602,7 +704,17 @@ async function refresh(first = false, fast = false) {
       throw error;
     }
     if(epoch===generation)Incidents.add(s.wan?.up,performance.now()-started,!partial);
+    if(epoch===generation && !partial && unresolvedChange){
+      await reviewIfDue(epoch);
+    }
     if (epoch !== generation) return;
+    if(wall&&!partial&&!stock){
+      let name;
+      try{name=demo?"wwan":(await backend.config("mwan3")).mango_spare?.interface;}
+      catch(e){if(e instanceof AuthError)throw e;}
+      if(epoch!==generation)return;
+      spare=name;
+    }
     lastSuccess = Date.now();
     if (!partial) lastFull = lastSuccess;
     Guide.demoAdjust(s);
@@ -633,6 +745,8 @@ async function refresh(first = false, fast = false) {
   }
 }
 async function logout(message = "") {
+  clearInterval(wallClock);
+  spare=null;
   generation++;
   Telemetry.reset();
   Accounting.reset();
@@ -652,6 +766,8 @@ async function logout(message = "") {
   modal.innerHTML = "";
   root.innerHTML = "";
   const prior = backend;
+  if (prior.uncertain && prior.review)
+    unresolvedChange={...prior.review, after:prior.deadline+3000};
   backend = stock ? new Stock() : new OpenWrt();
   await prior.logout().catch(() => {});
   login(message);
@@ -724,7 +840,7 @@ function device(d) {
   const mayBlock = !stock && state.blocked != null && validMac(d.mac);
   show(
     d.name,
-    `<p>IP · ${esc(d.ip)}<br>MAC · ${esc(d.mac)}</p>
+    `<p>IP · ${ipText(d.ip)}<br>MAC · ${esc(d.mac)}</p>${readButton(d.ip)}
  ${stock?"":"<p>Ожидаемый выход IPv4 · "+esc(Accounting.path(state,d))+"</p>"}
  <p>Источник · ${esc(Telemetry.reason(d))}. Аренда или запись ARP не подтверждает присутствие клиента.
  ${validMac(d.mac) && (parseInt(d.mac.slice(0,2),16)&2) ? "Локальный MAC может быть случайным. Один телефон может появиться с разными адресами." : ""}</p>
@@ -741,6 +857,10 @@ function device(d) {
 }
 async function change(operation) {
   if (pending) return;
+  if(unresolvedChange){
+    errMsg(Error("Сначала дождитесь сверки предыдущего изменения и обновите данные."));
+    return;
+  }
   if (busy || failure) {
     errMsg(Error("Обновите данные и попробуйте снова."));
     return;
@@ -764,8 +884,7 @@ async function change(operation) {
   const deadline = backend.deadline || Date.now() + waitSeconds * 1000;
   show(
     "Проверка связи",
-    `<p>Проверьте подключение. Без подтверждения изменения отменятся автоматически.</p>
- <h1 id="countdown">90 с</h1><p role="alert"></p><div class="actions"><button data-choice="no">Отменить</button><button data-choice="yes" class="primary">Сохранить</button></div>`,
+    `<h1 id="countdown">90 с</h1><div class="actions"><button data-choice="no">Отменить</button><button data-choice="yes" class="primary">Сохранить</button></div><p role="alert"></p><p>Проверьте подключение. Без подтверждения изменения отменятся автоматически.</p>`,
   );
   let resolving = false;
   const finish = async (keep, expired = false) => {
@@ -840,10 +959,23 @@ function download() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+// A zoomed visual viewport may be far narrower than the 24-hour row.
+function pinReading(cell){
+  const hint=$(".measureGrid .inlineMeasure");
+  if(!hint||!cell)return;
+  const grid=cell.parentElement.getBoundingClientRect(),b=cell.getBoundingClientRect();
+  const width=Math.min(grid.width,260,(window.visualViewport?.width||innerWidth)-6);
+  hint.style.width=width+"px";
+  hint.style.marginLeft=Math.max(0,Math.min(grid.width-width,b.left-grid.left+(b.width-width)/2))+"px";
+  hint.scrollIntoView({block:"nearest",inline:"nearest"});
+}
+modal.addEventListener("click",e=>pinReading(e.target.closest(".measureGrid [role=button]")));
+window.visualViewport?.addEventListener("resize",()=>pinReading($(".measureGrid [tabindex='0']:focus")));
 modal.oncancel = (e) => {
   if (pending) e.preventDefault();
 };
 modal.onclose = () => {
+  quiet();
   if (!modal.open) modal.innerHTML = "";
 };
 document.addEventListener("input", (e) => {
@@ -868,6 +1000,28 @@ document.addEventListener("click", async (e) => {
     return;
   }
   switch (action) {
+    case "read":readAddress(button);break;
+    case "quickprobe":
+      if(!modal.open&&connected&&!Guide.masked){
+        diagnose();
+        $("#diagnose").requestSubmit();
+      }
+      break;
+    case "wall":
+      wall=!wall;
+      clearInterval(wallClock);
+      spare=null;
+      $("#toast").hidden=true;
+      $("#toast").textContent="";
+      render();
+      root.querySelector("[data-action=wall]").focus();
+      if(wall){
+        lastFull=0;
+        window.scrollTo(0,0);
+        wallClock=setInterval(setTime,1000);
+        refresh();
+      }
+      break;
     case "profiles": Policies.open();break;
     case "accounting": if(!stock&&!Guide.masked)Accounting.panel();break;
     case "meters": if(!stock)Telemetry.showPanel();break;
@@ -983,7 +1137,7 @@ async function start() {
   }
   document.addEventListener("visibilitychange", () => {
     Accounting.pause();
-    if(document.hidden)last=null;
+    if(document.hidden){last=null;quiet();}
     else {last=null;tick();}
   });
 }

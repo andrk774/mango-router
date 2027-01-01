@@ -3,13 +3,13 @@
 import argparse
 import hashlib
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess as sp
 import tarfile
 import tempfile
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://downloads.openwrt.org/releases/25.12.7/targets/armsr/armv8/"
@@ -77,7 +77,7 @@ def run(cmd, **kwargs):
     sp.run(cmd, check=True, **kwargs)
 
 
-def lab(args, tmp):
+def lab(args, tmp, *, prepare=None, verify=None, virtual_clock=False):
     host = Path(os.environ["IB_DIR"]).resolve() / "staging_dir/host/bin"
     fs, sq = tmp / "guest", tmp / "squash"
     with tarfile.open(args.image) as archive:
@@ -174,6 +174,8 @@ def lab(args, tmp):
         cwd=ROOT,
         env=env,
     )
+    if prepare is not None:
+        prepare(fs, env)
     names = sp.check_output(["find", ".", "-print0"], cwd=fs)
     with (tmp / "initrd").open("wb") as out:
         run(
@@ -193,7 +195,7 @@ def lab(args, tmp):
             "256",
             # A fixed TCG instruction clock removes host scheduling pauses from
             # the guest's queue timers. Rates below are in guest time.
-            *(["-icount", "shift=3,sleep=off"] if args.load else []),
+            *(["-icount", "shift=3,sleep=off"] if args.load or virtual_clock else []),
             "-nic",
             "none",
             "-nographic",
@@ -217,6 +219,8 @@ def lab(args, tmp):
     print(output)
     if "FAIL imported syntax" in output:
         raise SystemExit("Ошибка чтения конфигурации UCI")
+    if verify is not None:
+        return verify(output)
     if args.vpn:
         for key in (
             "PASS connected VPN",
@@ -243,6 +247,7 @@ def lab(args, tmp):
         "PASS IPP permitted",
         "PASS MQTT permitted",
         "PASS other sensor",
+        "PASS isolation survives policy reload",
         "PASS independent checkout",
         "PASS kernel expiry",
         "--- PASS: TestVirtual (",

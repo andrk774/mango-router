@@ -5,7 +5,7 @@
       "ubus": {
         "uci": ["rollback", "revert"],
         "session": ["destroy"],
-        "mango": ["telemetry", "probe", "stay", "issue", "extend", "checkout"]
+        "mango": ["telemetry", "probe", "stay", "issue", "extend", "reissue", "checkout"]
       }
     }
   }

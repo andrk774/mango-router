@@ -154,3 +154,16 @@ assert.equal(
 console.log(
   "Planner calculations, conflicts, billing, failover and routing OK",
 );
+for (const suffix of ["24.0", "24,0", "024", " 24", "-0"])
+  assert.throws(() => m.network("10.0.0.0/"+suffix));
+const fractions = Array.from({length:10}, () =>
+  ({at:now, plan:"B", rx:.1, tx:0, minute:0}));
+for (const [limit, count] of [[1,10],[.3,3],[.5,5]]) {
+  const current=m.usage(fractions.slice(0,count), now, "B", {bill:1,limit});
+  assert.equal(current.paid,limit);
+  assert.equal(current.left,0);
+  assert.deepEqual(current.thresholds,[50,80,100]);
+  assert.equal(m.failover({policy:"cap",selected:true,paid:current.paid,limit}),"deny");
+}
+assert.deepEqual(m.usage(fractions.slice(0,8),now,"B",{bill:1,limit:1}).thresholds,[50,80]);
+assert.deepEqual(m.usage(fractions.slice(0,9),now,"B",{bill:1,limit:.900000001}).thresholds,[50,80]);
