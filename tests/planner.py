@@ -1,4 +1,5 @@
 """Network planner acceptance tests, running locally with synthetic clients."""
+import json
 import os
 import shutil
 from pathlib import Path
@@ -51,9 +52,16 @@ with sync_playwright() as pw:
 
     enter()
     tab("measure")
-    import json
-    assert q("#measureKind option").count()==20
-    for item in q("#measureKind option").evaluate_all("nodes=>nodes.map(n=>n.value)"):
+    # The browser must expose every calculator exactly once, including field.js.
+    expected = set("""
+        bill wan cell ipv6 dns vlan cable apps call wifi iot power traffic
+        building stock hotel change path compare proof pppoe iptv discovery
+        ipp tcp conntrack flash wake nas matter powersave thermal optics bridge
+    """.split())
+    items = q("#measureKind option").evaluate_all("nodes=>nodes.map(n=>n.value)")
+    assert len(items) == len(set(items)), items
+    assert set(items) == expected, (expected - set(items), set(items) - expected)
+    for item in items:
         q("#measureKind").select_option(item)
         q("#measureRun").click()
         result=json.loads(q("#measureResult pre").inner_text())
@@ -217,4 +225,4 @@ with sync_playwright() as pw:
     assert not errors,errors
     assert not remote,remote
     browser.close()
-    print("AX3600 and BE7000 planner · eight sections and 20 offline measurements, no requests, clear on switch OK")
+    print(f"AX3600 and BE7000 planner · eight sections and {len(items)} offline measurements, no requests, clear on switch OK")
