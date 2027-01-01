@@ -54,7 +54,7 @@ if [[ $target == all || $target == ax3600 || $target == ax3600-lite ]]; then
   grep -qx 'CONFIG_SIGNATURE_CHECK=y' "$IB_DIR/.config"
   mkdir -p "$work/files/www/mango/licenses"
   cp -R overlay/. "$work/files/"
-  cp web/* "$work/files/www/mango/"
+  python3 tools/panel_pack.py "$work/files/www/mango"
   if [[ $profile == ax3600-lite ]]; then
     cp build/platform-lite.json "$work/files/www/mango/platform.json"
   fi

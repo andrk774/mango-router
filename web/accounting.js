@@ -219,6 +219,14 @@ const Accounting = (() => {
       "."
     );
   }
+  function statement(b,name,month) {
+    const hours=new Map()
+    for(const r of b.records.values())if(r.plan===name&&P.iso(r.at).slice(0,7)===month){
+      const h=(+P.iso(r.at).slice(8)-1)*24+Math.floor(r.minute/60)
+      hours.set(h,(hours.get(h)||0)+r.rx+r.tx)
+    }
+    return {format:"MangoRouter/WAN1",month,hours:[...hours],unit:"B",gaps:!!(b.skipped||b.trimmed)}
+  }
   let book = ledger();
   function panel() {
     const options = (names, v) =>
@@ -297,7 +305,7 @@ const Accounting = (() => {
                   '"></label>',
               )
               .join("") +
-            '<label><input id="statNight" type="checkbox"> Ночь бесплатно</label><button>Сохранить тариф в сеансе</button></form>'
+            '<label><input id="statNight" type="checkbox"> Ночь бесплатно</label><button>Сохранить тариф в сеансе</button></form><label>Месяц для Bank<input type="month" id="statMonth"></label><button id="bankWan">Выгрузить выбранный WAN без адресов</button>'
           : "<p>Нет данных WAN.</p>") +
         '<p id="statBalance" style="white-space:pre-wrap"></p><p role="alert" id="statAlert"></p></div>',
     );
@@ -312,6 +320,16 @@ const Accounting = (() => {
       "Исключённые интервалы или счётчики · " +
       book.skipped +
       (book.trimmed ? " · Старые записи вытеснены" : "");
+    if(names.length){
+      const m=$("#statMonth")
+      m.value=P.iso(when(Date.now()).at).slice(0,7)
+      $("#bankWan").onclick=()=>{
+        if(!/^\d{4}-\d{2}$/.test(m.value))return
+        const a=document.createElement("a")
+        a.href=URL.createObjectURL(new Blob([JSON.stringify(statement(book,$("#statName").value,m.value))],{type:"application/json"}))
+        a.download="wan-"+m.value+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+      }
+    }
     const mb = (n) => (n / 1e6).toFixed(3) + " МБ";
     let offset = 0;
     function history() {
@@ -409,7 +427,7 @@ const Accounting = (() => {
     };
   }
   return {
-    ledger,
+    ledger,statement,
     routing,
     path,
     panel,

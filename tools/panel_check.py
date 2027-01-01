@@ -1,4 +1,5 @@
 """Offline AX3600 web bundle and permissions check, before image creation."""
+from panel_pack import packed
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,7 @@ import re
 
 root = Path(__file__).resolve().parents[1]
 baseline = json.loads((root/"build/panel-baseline.json").read_text())
-sizes = {f"web/{file.name}":file.stat().st_size for file in (root/"web").iterdir() if file.is_file()}
+sizes = {f"web/{file.name}":len(packed(file)) for file in (root/"web").iterdir() if file.is_file()}
 budget = int(os.getenv("PANEL_BUDGET_BYTES", str(512*1024)))
 if sum(sizes.values()) > budget:
     for name in sorted(sizes.keys() | baseline.keys()):
@@ -17,7 +18,7 @@ role = roles["mango-router"]
 role.pop("description")
 if list(roles) != ["mango-router"] or role != {"write":{"ubus":{
     "uci":["rollback","revert"], "session":["destroy"],
-    "mango":["telemetry","probe","stay","issue","extend","reissue","checkout"]
+    "mango":["telemetry","probe","stay","issue","extend","reissue","checkout","wake"]
 }}}:
     raise SystemExit("Review changed permissions in the router overlay")
 packages = (root/"build/ax3600.packages").read_text().split()

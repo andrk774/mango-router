@@ -40,6 +40,8 @@ type tunnel struct {
 	PeerTimes []uint64 `json:"peers"`
 }
 type snapshot struct {
+	Vitals    vitals               `json:"vitals"`
+	Computers []computer           `json:"computers,omitempty"`
 	CPU       map[string][2]uint64 `json:"cpu"`
 	Neighbors []neighbor           `json:"neighbors"`
 	Ports     map[string]wire      `json:"ports"`
@@ -220,7 +222,7 @@ func handshakeTimes(data string) map[string][]uint64 {
 	return out
 }
 func telemetry() snapshot {
-	out := snapshot{CPU: cpuSamples(read("/proc/stat")), Neighbors: neighbors(read("/proc/net/arp")), Ports: bridgePorts()}
+	out := snapshot{Vitals: readVitals("/"), Computers: computers(), CPU: cpuSamples(read("/proc/stat")), Neighbors: neighbors(read("/proc/net/arp")), Ports: bridgePorts()}
 	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
 	defer cancel()
 	readCmd := func(bin string, args ...string) string {

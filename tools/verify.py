@@ -1,6 +1,7 @@
 """Validate the actual sysupgrade archive, its fwtool trailer and SquashFS."""
 
 import hashlib
+from panel_pack import packed
 import json
 from pathlib import Path
 import shutil
@@ -114,7 +115,7 @@ with TemporaryDirectory() as d:
             check(
                 paths.get(path) == ["-rw-r--r--", "0/0"]
                 and run(unsquash, "-cat", squash, path) == ((root / "build/platform-lite.json").read_bytes()
-                     if lite and source.name=="platform.json" else source.read_bytes()),
+                     if lite and source.name=="platform.json" else packed(source)),
                 path,
             )
     manifest = folder / (

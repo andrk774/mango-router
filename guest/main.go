@@ -29,6 +29,8 @@ const (
 )
 
 type request struct {
+	Label    string `json:"label"`
+	Card     string `json:"card"`
 	Room     string `json:"room"`
 	Revision string `json:"revision"`
 	Until    int64  `json:"until"`
@@ -390,6 +392,9 @@ func handle(action string, r request) any {
 	if read("/tmp/sysinfo/board_name") != "xiaomi,ax3600" {
 		return result{Problem: "model"}
 	}
+	if action == "wake" {
+		return wake("/var/run/mango-wake", computers(), r.Label, r.Card, sendMagic)
+	}
 	if action == "telemetry" {
 		return telemetry()
 	}
@@ -457,7 +462,7 @@ func bindDesk(action string, r request) (string, request, bool) {
 }
 
 func listMethods() map[string]map[string]any {
-	methods := map[string]map[string]any{"telemetry": {}, "probe": {"consent": true}}
+	methods := map[string]map[string]any{"telemetry": {}, "probe": {"consent": true}, "wake": {"label": "str", "card": "str"}}
 	for _, prefix := range []string{"", "desk_a_", "desk_b_"} {
 		for _, op := range deskOps {
 			schema := map[string]any{}

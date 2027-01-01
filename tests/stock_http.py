@@ -1,6 +1,7 @@
 """Smoke-test the shipped binary using a synthetic Xiaomi filesystem under QEMU."""
 
 import os
+import pty
 import re
 import socket
 import subprocess
@@ -9,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright
 
-binary = Path(__file__).resolve().parents[1] / "out/mango-be7000"
+binary = Path(os.getenv("MANGO_STOCK_BINARY", Path(__file__).resolve().parents[1] / "out/mango-be7000"))
 qemu = os.getenv("QEMU", "qemu-aarch64")
 with TemporaryDirectory() as tmp:
     fs = Path(tmp)
@@ -30,10 +31,13 @@ with TemporaryDirectory() as tmp:
     subprocess.run([*cmd, "check"], check=True, timeout=10)
     with socket.socket() as test:
         test.bind(("127.0.0.1", 8787))
-    server = subprocess.Popen([*cmd, "serve"], stdout=subprocess.PIPE, text=True)
+    master, slave = pty.openpty()
+    server = subprocess.Popen([*cmd, "serve"], stdout=slave, text=True)
+    os.close(slave)
+    terminal = os.fdopen(master)
     try:
         for _ in range(3):
-            line = server.stdout.readline()
+            line = terminal.readline()
         token = line.strip().split()[-1]
         assert re.fullmatch("[0-9a-f]{48}", token)
         time.sleep(0.25)
@@ -56,6 +60,7 @@ with TemporaryDirectory() as tmp:
             page.locator("#login").wait_for()
             browser.close()
     finally:
+        terminal.close()
         server.terminate()
         server.wait(timeout=5)
     (fs / "proc/xiaoqiang/model").write_text("R3600")

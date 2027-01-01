@@ -72,6 +72,7 @@ async function jsonRequest(path, options = {}) {
   }
   if (res.status === 401 || res.status === 403)
     throw new AuthError("Доступ отклонён. Войдите заново.");
+  if (res.status===429) throw Error("Достигнут лимит запросов. Повторите через "+(Number(res.headers.get("Retry-After"))||3)+" с.");
   if (!res.ok) throw Error("Ошибка подключения (" + res.status + ").");
   try {
     return await res.json();
@@ -110,6 +111,14 @@ class OpenWrt {
   verified = false;
   pending = false;
   async rpc(object, method, args = {}) {
+    // Always read the installed command contract before a mutation. Never
+    // obstruct rollback or confirmation of an already staged transaction.
+    if ((object === "uci" && ["add","set","delete","order","apply"].includes(method)) ||
+        (object === "mango" && !["telemetry","stay","probe"].includes(method))) {
+      const info = await jsonRequest("platform.json");
+      if (info.platform !== "openwrt" || info.commands !== 1)
+        throw Error("Версии панели и команд различаются. Обновите вкладку.");
+    }
     const id = ++this.sequence;
     const res = await jsonRequest("/ubus", {
       method: "POST",
@@ -243,6 +252,7 @@ class OpenWrt {
       )
         blocked.push(mac);
     }
+    if (!previous && extra?.vitals) this.readOnly=extra.vitals.readOnly;
     return {
       model: previous?.model ?? b.model,
       os: previous?.os ?? "OpenWrt " + b.release.version,
@@ -291,6 +301,7 @@ class OpenWrt {
   async apply(config, operation) {
     if (!this.sid || !this.verified || this.pending)
       throw Error("Сначала обновите состояние роутера.");
+    if(this.readOnly)throw Error("Том открыт только для чтения. Повторите проверку.");
     await this.board();
     const staged = await this.rpc("uci", "changes");
     if (Object.values(staged.changes || {}).some((changes) => changes.length))

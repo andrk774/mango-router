@@ -1,6 +1,7 @@
 """Exercise AX3600 userspace in an offline ARM64 guest with OpenWrt's virtual kernel."""
 
 import argparse
+import sys
 import hashlib
 import os
 import re
@@ -12,6 +13,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
+from panel_pack import packed
 BASE = "https://downloads.openwrt.org/releases/25.12.7/targets/armsr/armv8/"
 KMOD = "kmods/6.12.122-1-a239bdf48854e0057928df5473b82f3c/"
 KERNEL = "openwrt-25.12.7-armsr-armv8-generic-kernel.bin"
@@ -98,9 +101,7 @@ def lab(args, tmp, *, prepare=None, verify=None, virtual_clock=False):
         ],
         umask=0o022,
     )
-    if (fs / "www/mango/policies.js").read_bytes() != (
-        ROOT / "web/policies.js"
-    ).read_bytes():
+    if (fs / "www/mango/policies.js").read_bytes() != packed(ROOT / "web/policies.js"):
         raise ValueError("Rebuild the image with the current policy builder")
     for path in ("sys", "proc", "dev", "run", "tmp", "root", "mnt"):
         (fs / path).mkdir(exist_ok=True)

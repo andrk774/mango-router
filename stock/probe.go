@@ -83,8 +83,10 @@ type route struct {
 	Metric uint64 `json:"metric"`
 }
 type status struct {
-	Cores  int   `json:"cores"`
-	ReadMs int64 `json:"readMs"`
+	At     int64            `json:"atNs,string"`
+	Stages map[string]int64 `json:"stagesUs,omitempty"`
+	Cores  int              `json:"cores"`
+	ReadMs int64            `json:"readMs"`
 
 	Routes  []route  `json:"routes,omitempty"`
 	Peak    uint64   `json:"agentPeak,omitempty"`

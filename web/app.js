@@ -260,7 +260,7 @@ function updateSamples() {
           ((w.tx - last.tx) * 8) / dt / 1e6,
         ],
       });
-    else if (last) samples.push({ t, r: null });
+    else if (last || samples.at(-1)?.r) samples.push({ t, r: null });
     last = { ...w, t };
     samples = samples.filter((p) => t - p.t <= 900000);
   }
@@ -449,7 +449,7 @@ function wifi(full = false) {
            "sae-mixed": "WPA2/3",
          }[n.encryption] || n.encryption;
        const wait=state.telemetry?.channels?.some(c=>c.ap===(n.port||n.id)&&c.listening);
-      return `<button class="network" data-action="edit" data-id="${i}"><span class="tile ${n.enabled ? "mint" : ""}">${icon(n.enabled ? "Wifi" : "WifiOff")}</span>
+      return `<button class="network" ${state.telemetry?.vitals?.readOnly?"disabled":""} data-action="edit" data-id="${i}"><span class="tile ${n.enabled ? "mint" : ""}">${icon(n.enabled ? "Wifi" : "WifiOff")}</span>
  <span class="ssid"><b>${esc(n.ssid)}</b><small>${esc(band)} · ${esc(encryption)}${full ? " · Канал " + esc(n.channel) : ""}${wait?" · DFS, поиск радара перед вещанием":""}</small></span>
  ${wait ? tag("Ожидание",false) : tag(!n.enabled ? "Выкл." : n.up === false ? "Радио выкл." : n.up===true ? "Вкл." : "Нет данных", n.enabled ? n.up : false)}${icon("ChevronRight", 16)}</button>`;
      })
@@ -542,6 +542,7 @@ function content() {
     case "system":
       return (
         Guide.system() +
+        systemVitals() +
         details("О роутере", [
           ["Модель", state.model],
           ["Прошивка", state.os],
@@ -674,6 +675,8 @@ function login(message = "") {
  <form id="login"><label>${stock ? "Временный ключ" : "Пароль администратора"}<input type="password" autocomplete="${stock ? "off" : "current-password"}" name="secret" required maxlength="256"></label>
  <p role="alert">${esc(message)}</p><button class="primary">Войти</button></form>
  ${stock ? "" : '<a class="link" href="/cgi-bin/luci/admin/system/admin/password">Открыть LuCI ↗</a>'}</div></main>`;
+  if (!stock && location.protocol === "https:" && navigator.serviceWorker)
+    navigator.serviceWorker.register("./sw.js").then(installControls).catch(()=>{});
   $("#login").onsubmit = async (e) => {
     e.preventDefault();
     const input = e.target.elements.secret,
@@ -837,7 +840,7 @@ function edit(n) {
 }
 function device(d) {
   const b = state.blocked?.includes(d.mac);
-  const mayBlock = !stock && state.blocked != null && validMac(d.mac);
+  const mayBlock = !stock && !state.telemetry?.vitals?.readOnly && state.blocked != null && validMac(d.mac);
   show(
     d.name,
     `<p>IP · ${ipText(d.ip)}<br>MAC · ${esc(d.mac)}</p>${readButton(d.ip)}
@@ -1050,6 +1053,16 @@ document.addEventListener("click", async (e) => {
     case "report":
       if (connected && !failure) exportReport();
       break;
+    case "wake": {
+      if (demo || stock || failure || !connected || !button.isConnected) return;
+      const {card,label}=button.dataset, epoch=generation;
+      button.disabled=true;
+      try {
+        const result=await backend.local("wake",{card,label},()=>epoch===generation && button.isConnected);
+        if(epoch===generation) toast(result.sent?"Запрос отправлен. Пробуждение пока не подтверждено.":result.problem==="wait"?"Минута ожидания ещё не прошла":"Проверьте регистрацию карты и мост LAN");
+      } catch(error){ if(epoch===generation) toast(error.message); }
+      break;
+    }
     case "poll":
       slowPoll = !slowPoll;
       render();
@@ -1114,12 +1127,6 @@ async function start() {
     stock = platform.platform === "stock";
     backend = stock ? new Stock() : new OpenWrt();
     login();
-    if (
-      !stock &&
-      location.protocol === "https:" &&
-      "serviceWorker" in navigator
-    )
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
   for (const event of ["pointerdown", "keydown"])
     document.addEventListener(event, () => (idle = Date.now()));
@@ -1142,7 +1149,7 @@ async function start() {
   });
 }
 start().catch((err) => {
-  root.innerHTML = `<main class="login"><section class="card">${brand()}<p>${esc(err.message)}</p><a class="link" href="./">Повторить</a></section></main>`;
+  root.innerHTML = `<main class="login"><section class="card">${brand()}<p>${esc(err.message)}</p><p>Оболочка загружена, управление недоступно. Подключитесь к локальной сети роутера по кабелю или Wi-Fi и повторите вход.</p><a class="link" href="./">Повторить</a></section></main>`;
 });
 
 // A support attachment has a closed schema. Never serialize a snapshot.
@@ -1203,4 +1210,56 @@ function clientWarning(n) {
     if (Object.values(clients).some(v=>v?.assoc==null)||results.some(([m])=>!validMac(m))) return describe(null);
     describe(results.map(([mac])=>mac.toUpperCase()));
   }).catch(()=>describe(null));
+}
+
+// Only offered on the signed-out screen. A waiting worker never reloads a
+// page with an active rollback timer or a different open panel.
+function installControls(reg) {
+  const form = document.getElementById("login");
+  if (!form || form.parentNode.querySelector(".cacheTools")) return;
+  const panel = document.createElement("details");
+  panel.className="cacheTools";
+  panel.innerHTML = '<summary>Ресурсы панели</summary><button type="button">Проверить файлы</button><button type="button">Очистить кэш этой установки</button><button type="button" disabled>Обновить панель</button><p role="status"></p>';
+  form.after(panel);
+  const status=panel.querySelector("p");
+  const [repair,clear,update]=panel.querySelectorAll("button");
+  const ask = (worker, message)=>{
+    if (!worker || pending || connected || !panel.isConnected) return;
+    const channel=new MessageChannel();
+    channel.port1.onmessage=({data})=>{
+      status.textContent=typeof data==="string"?data:Object.entries(data).map(([key,n])=>key+" · "+n+" Б").join(", ");
+      channel.port1.close();
+    };
+    worker.postMessage(message,[channel.port2]);
+  };
+  const check=()=>{
+    update.disabled = !reg.waiting || pending || connected;
+    if (!update.disabled) panel.querySelector("summary").textContent="Доступно обновление панели";
+  };
+  const watch=()=>reg.installing?.addEventListener("statechange",check);
+  reg.addEventListener("updatefound",watch);
+  check();watch();
+  repair.onclick=()=>ask(reg.active,"repair");
+  clear.onclick=()=>ask(reg.active,"clear");
+  update.onclick=()=>ask(reg.waiting,"activate");
+  window.addEventListener("online",()=>ask(reg.active,"repair"),{once:true});
+  ask(reg.active,"repair");
+}
+
+function systemVitals() {
+  if (stock) {
+    const values=state.stagesUs;
+    return values ? details("Этапы чтения, мкс", [["Система",values.system],["Сеть",values.network],["Клиенты",values.clients]]) : "";
+  }
+  const v=state.telemetry?.vitals;
+  if (!v || demo) return "";
+  const fields=[["Том",v.readOnly?"Только чтение. Изменения приостановлены.":"Нет признака режима только чтения"]];
+  if(Number.isFinite(v.used) && v.limit>0)fields.push(["Соединения",v.used+" из "+v.limit+
+      " · "+fmt(100*v.used/v.limit,1)+" % · свободно "+Math.max(0,v.limit-v.used)]);
+  for(const part of v.ubi||[]) fields.push([esc(part.path),"резерв "+(part.spare??"—")+" блоков · дефекты "+(part.bad??"—")+" · стираний до "+(part.max??"—")]);
+  for(const z of v.zones||[]) fields.push([esc(z.driver||"Без имени"),z.path+" · "+fmt(z.temp,1)+" °C"+
+      (z.trip||[]).map(t=>" · порог "+t+" °C, запас "+fmt(t-z.temp,1)+" °C").join("")]);
+  const controls=(state.telemetry?.computers||[]).map(pc=>
+      `<button type="button" class="link" data-action="wake" data-label="${esc(pc.label)}" data-card="${esc(pc.mac)}">Разбудить ${esc(pc.label)} · ${esc(pc.mac)}</button>`).join("");
+  return details("Данные ядра",fields,controls?"<p>Wake-on-LAN через br-lan. Отправка пакета не подтверждает запуск.</p>"+controls:"");
 }

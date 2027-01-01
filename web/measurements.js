@@ -1687,7 +1687,7 @@ const Measurements = (() => {
   add(
     "compare",
     "Проверка двух кабелей",
-    "Сопоставьте счётчики кабелей до и после при одинаковом объёме данных. Укажите участие в STP и состояние основного порта. Для этикеток нужны только номер шкафа, розетка и назначение из списка.",
+    "Сопоставьте счётчики кабелей до и после при одинаковом объёме данных. Укажите участие в STP и состояние обоих портов. Для этикеток нужны только номер шкафа, розетка и назначение из списка.",
     {
       cabinet: 2,
       socket: 8,
@@ -1704,11 +1704,14 @@ const Measurements = (() => {
       const [a, b] = list(d.tests, 2, 2);
       check(["камера", "точка", "телефон", "ТВ", "ПК"].includes(d.role));
       const valid = num(a.bytes, 1) === num(b.bytes, 1);
-      const state = bool(d.mainUp)
-        ? bool(d.stp)
+      const main = bool(d.mainUp), spare = bool(d.spareUp), stp = bool(d.stp);
+      const state = !spare
+        ? "резерв недоступен"
+        : main
+        ? stp
           ? "резерв заблокирован"
           : "возможна петля"
-        : bool(d.stp) && bool(d.spareUp)
+        : stp
           ? "резерв пересылает"
           : "путь не подтверждён";
       return {
@@ -1859,6 +1862,17 @@ const Measurements = (() => {
     }
   }
 
+  (typeof module === "undefined" ? fieldCases : require("./field.js"))({add, check, num, count, list, name, bool, sum, round, group, ordered, unique});
+  function share(key, report) {
+    if (key==="wake") {
+      const copy={...report};
+      delete copy["Команда входа"];
+      return copy;
+    }
+    const keys = key==="pppoe" ? ["Стадии от начала, с"]
+      : key==="ipp" ? ["Код IPP","Первый ответ, мс","Следующие, мс"] : null;
+    return keys ? Object.fromEntries(keys.map(k=>[k,report[k]])) : report;
+  }
   function evaluate(key, input) {
     check(cases.has(key), "Выберите расчёт");
     check(
@@ -1923,6 +1937,28 @@ const Measurements = (() => {
               r.load,
             ]),
           );
+        if (key === "thermal") {
+          plot(target, "Температура и частота", ["°C", "МГц"], report["Температура и частота"]);
+          for (const [title,points] of report["Графики зон"]) plot(target,title,["°C"],points);
+        }
+        if (key === "wake" && report["Команда входа"]) {
+          const command = document.createElement("input");
+          command.readOnly = true;
+          command.value = report["Команда входа"];
+          command.setAttribute("aria-label","Команда входа по SSH");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Скопировать команду входа";
+          button.onclick = async () => {
+            command.select();
+            try {
+              await navigator.clipboard.writeText(command.value);
+              button.textContent = "Скопировано";
+            } catch { button.textContent = "Выделено для ручного копирования"; }
+          };
+          target.append(command,button);
+        }
+        if (key === "bridge") plot(target, "Трасса в метрах", ["Линия", "Максимум"], report["Трасса"].map(r=>[r.x,r.Линия,r.Максимум]));
         if (key === "path")
           plot(
             target,
@@ -2015,7 +2051,7 @@ const Measurements = (() => {
     q("measureSave").onclick = () => {
       if (!report) return;
       const url = URL.createObjectURL(
-        new Blob([JSON.stringify(report, null, 2)], {
+        new Blob([JSON.stringify(share(key,report), null, 2)], {
           type: "application/json",
         }),
       );
@@ -2026,6 +2062,6 @@ const Measurements = (() => {
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     };
   }
-  return { mount, evaluate, cases };
+  return { mount, evaluate, cases, share };
 })();
 if (typeof module !== "undefined") module.exports = Measurements;

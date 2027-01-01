@@ -1,5 +1,6 @@
 """Serve the actual SquashFS panel with its ARM64 uHTTPd in user-mode QEMU."""
 
+import sys
 import os
 from pathlib import Path
 import socket
@@ -11,6 +12,8 @@ from urllib.request import build_opener, ProxyHandler
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / "tools"))
+from panel_pack import packed
 ib = Path(os.environ["IB_DIR"])
 qemu = os.getenv("QEMU", "qemu-aarch64")
 with TemporaryDirectory() as temp:
@@ -70,7 +73,7 @@ with TemporaryDirectory() as temp:
             with opener.open(base + src.name, timeout=2) as response:
                 if src.name == "platform.json" and image.name.endswith("-lite-sysupgrade.bin"):
                     src = root / "build/platform-lite.json"
-                assert src.read_bytes() == response.read(), src.name
+                assert packed(src) == response.read(), src.name
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
                 executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium")

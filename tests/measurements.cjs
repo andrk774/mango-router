@@ -196,7 +196,6 @@ assert.equal(
   run("stock", (d) => (d.after[0].bits = null))["Порт и бит/с"][0][1],
   null,
 );
-console.log("PASS", labs.cases.size, "local measurement calculators");
 assert.equal(run("change")["Строк"], 1);
 assert.equal(run("change")["Изменение сети"], false);
 assert.equal(run("change")["Контроль"][0][1], 4);
@@ -226,3 +225,10 @@ for (const [mode,bytes,ok] of [["hardware",0,false],["hardware",1024,true],["unk
 }
 assert.equal(run("proof",d=>{delete d.profiles[1].slowBytes})["Сопоставимы"],false);
 assert.equal(run("proof",d=>{d.profiles[1].slowBytes=1024})["Сопоставимы"],false);
+for (const stp of [true, false]) {
+  for (const mainUp of [true, false]) {
+    const state = run("compare", d => Object.assign(d, {stp, mainUp, spareUp: false}));
+    assert.equal(state["Порт STP"], "резерв недоступен");
+  }
+}
+console.log("PASS", labs.cases.size, "local measurement calculators");

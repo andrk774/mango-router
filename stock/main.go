@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"runtime"
+	"syscall"
 	"time"
 
 	assets "mango.local/router"
@@ -18,6 +23,9 @@ import (
 const address = "127.0.0.1:8787"
 
 func handler(p probe, version, token string) http.Handler {
+	return (&monitor{p: p, version: version}).handler(token)
+}
+func (m *monitor) handler(token string) http.Handler {
 	web, _ := fs.Sub(assets.Files, "web")
 	files := http.FileServer(http.FS(web))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,12 +43,19 @@ func handler(p probe, version, token string) http.Handler {
 			return
 		}
 		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(204)
 		case "/api/status":
 			if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 				w.WriteHeader(401)
 				return
 			}
-			info, err := p.snapshot(version)
+			info, err := m.get(r.Context())
+			if err == tooMany {
+				h.Set("Retry-After", "3")
+				w.WriteHeader(429)
+				return
+			}
 			if err != nil {
 				w.WriteHeader(503)
 				return
@@ -68,8 +83,8 @@ func handler(p probe, version, token string) http.Handler {
 	})
 }
 func main() {
-	if len(os.Args) != 2 || (os.Args[1] != "check" && os.Args[1] != "serve") {
-		fmt.Fprintln(os.Stderr, "Использование: mango-be7000 check | serve")
+	if len(os.Args) < 2 || len(os.Args) > 3 || (os.Args[1] != "check" && os.Args[1] != "serve") || len(os.Args) == 3 && os.Args[1] != "serve" {
+		fmt.Fprintln(os.Stderr, "Использование: mango-be7000 check | serve [10m]")
 		os.Exit(2)
 	}
 	p := probe{os.DirFS("/"), runtime.GOARCH}
@@ -82,15 +97,61 @@ func main() {
 	if os.Args[1] == "check" {
 		return
 	}
-	var b [24]byte
-	if _, err = rand.Read(b[:]); err != nil {
-		os.Exit(1)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if len(os.Args) == 3 {
+		lifetime, e := time.ParseDuration(os.Args[2])
+		if e != nil || lifetime <= 0 {
+			fmt.Fprintln(os.Stderr, "Нужна положительная длительность")
+			os.Exit(2)
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, lifetime)
+		defer cancel()
 	}
-	token := hex.EncodeToString(b[:])
-	fmt.Println("Локальный адрес http://"+address+"/  •  Только чтение\nВременный ключ входа на время работы процесса", token)
-	server := http.Server{Addr: address, Handler: handler(p, v, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 1 << 14}
-	if err = server.ListenAndServe(); err != nil {
+	if err = runServer(ctx, p, v, address, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+func invitation(out *os.File, token string) error {
+	stat, err := out.Stat()
+	if err != nil || stat.Mode()&os.ModeCharDevice == 0 {
+		return errors.New("ключ входа доступен только в терминале")
+	}
+	_, err = fmt.Fprintln(out, "Локальный адрес http://"+address+"/  •  Только чтение\nВременный ключ входа на время работы процесса", token)
+	return err
+}
+func runServer(ctx context.Context, p probe, v, addr string, out *os.File) error {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	var b [24]byte
+	if _, err = rand.Read(b[:]); err != nil {
+		return err
+	}
+	token := hex.EncodeToString(b[:])
+	if err = invitation(out, token); err != nil {
+		return err
+	}
+	m := &monitor{p: p, version: v}
+	server := http.Server{Handler: m.handler(token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 1 << 14}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	select {
+	case err = <-done:
+		return err
+	case <-ctx.Done():
+		deadline, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		err = server.Shutdown(deadline)
+		if err != nil {
+			server.Close()
+		}
+		<-done
+		fmt.Fprintln(os.Stderr, "Успешных чтений", m.success.Load(), "пропущено", m.skipped.Load())
+		return err
 	}
 }
