@@ -36,6 +36,7 @@ jobs:
         run: |
           python tests/beam_ui.py
           python tests/test_beam_image.py
+          python tests/test_beam_factory.py
           bash tools/build_beam.sh
       - run: python tests/clean_archive.py
   be7000:
@@ -50,5 +51,5 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: false
-      - name: Assemble and recheck BE7000 RC06 on pinned Beam WRT
-        run: bash tools/assemble_beam.sh
+      - name: Reproduce Beam RC06 reference and check Mango sysupgrade and factory UBI
+        run: bash tools/assemble_beam.sh --factory

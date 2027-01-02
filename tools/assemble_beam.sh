@@ -21,7 +21,12 @@ fetch() {
     verify "$sum" "$path"
 }
 
-[[ $# -eq 0 ]] || fail "Запускайте bash tools/assemble_beam.sh без аргументов"
+factory=0
+if [[ $# == 1 && $1 == --factory ]]; then
+    factory=1
+elif [[ $# != 0 ]]; then
+    fail "Допустим только необязательный аргумент --factory для исходной двухслотовой разметки RC06"
+fi
 [[ $(uname -sm) == "Linux x86_64" ]] || fail "Нужен Linux x86_64 или WSL 2 x64"
 for cmd in python3 mktemp sha256sum realpath cmp grep; do need "$cmd"; done
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || fail "Нужен Python 3.10+"
@@ -55,6 +60,8 @@ done
 # Only the host tools and their runtime are needed from the pinned archive.
 members=(bin/{fwtool,mksquashfs4,unsquashfs4,.fwtool.bin,.mksquashfs4.bin,.unsquashfs4.bin}
          lib/{runas.so,ld-linux-x86-64.so.2,libc.so.6,libm.so.6,libpthread.so.0,libgcc_s.so.1})
+extra=()
+if (( factory )); then extra=(bin/ubinize bin/.ubinize.bin); fi
 if [[ -z $ib ]]; then
     need tar
     need zstd
@@ -99,7 +106,7 @@ PY
     ib=$work/imagebuilder
     mkdir -- "$ib"
     selected=()
-    for member in "${members[@]}"; do
+    for member in "${members[@]}" "${extra[@]}"; do
         selected+=("${name%.tar.zst}/staging_dir/host/$member")
     done
     tar --zstd --no-same-owner -xf "$work/$name" -C "$ib" --strip-components=1 "${selected[@]}"
@@ -108,6 +115,11 @@ tools="$ib/staging_dir/host/bin"
 toolhash=$(cd "$ib/staging_dir/host" && sha256sum "${members[@]}" | sha256sum)
 [[ ${toolhash%% *} == 6bd5b3a39497a5a07640cbb09ef947c00ec4e4fbfe833055aed4b935f3e965e9 ]] ||
     fail "Утилиты не совпадают с ImageBuilder 25.12.7"
+if (( factory )); then
+    ubihash=$(cd "$ib/staging_dir/host" && sha256sum "${extra[@]}" | sha256sum)
+    [[ ${ubihash%% *} == 664d51aea5a0284bc83234144c0b48ee2d1360bf89e4723d9c5136c20d6e1f3e && -x $tools/ubinize ]] ||
+        fail "Нужен оригинальный ubinize из ImageBuilder 25.12.7"
+fi
 for name in fwtool unsquashfs4 mksquashfs4; do
     [[ -x "$tools/$name" ]] || fail "В ImageBuilder нет $name"
 done
@@ -136,6 +148,11 @@ grep -Fxq -- "$manifest_sum  $stem.manifest" "$folder/sha256sums.txt" || fail "�
 
 out=out/Mango-Router-BE7000-sysupgrade.bin
 args=(--base "$base" --overlay out/beam-root --out "$out" --tools "$tools")
+if (( factory )); then
+    grep -Fxq -- "bcdb05c2febb38919898be61791382e26a88343de82b42d2a128dc3bc74625ff  $stem-squashfs-factory.ubi" "$folder/sha256sums.txt" ||
+        fail "Нет контрольной суммы заводской разметки Beam WRT"
+    args+=(--factory)
+fi
 printf 'Сборка локального образа Mango Router для BE7000 RC06\n'
 python3 tools/beam_image.py "${args[@]}" > "$work/build.json"
 printf 'Повторная проверка образа\n'
@@ -144,3 +161,10 @@ cmp -s "$work/build.json" "$work/verify.json" || fail "Отчёты сборки
 printf 'Проверено. Лабораторный sysupgrade без подписи, не для заводской прошивки.\n'
 sha256sum "$out"
 printf 'Состав и контрольные суммы в %s\n' "${out%.bin}.json"
+if (( factory )); then
+    ubi=out/Mango-Router-BE7000-squashfs-factory.ubi
+    echo "Отдельный UBI для исходной двухслотовой разметки RC06. Только лабораторная проверка."
+    echo "Нет подписи Xiaomi. Не загружайте этот файл в заводское меню обновления."
+    sha256sum "$ubi"
+    echo "Отчёт: ${ubi%.ubi}.json"
+fi

@@ -237,6 +237,19 @@ def run(args, tmp):
         "verified_nodes": len(found), "overlay": inventory, "base_packages": installed,
         "base_manifest_sha256": MANIFEST, "hardware_tested": False,
     }
+    if args.factory:
+        from beam_factory import build
+        dest = args.out.with_name("Mango-Router-BE7000-squashfs-factory.ubi")
+        factory = build(args.tools / "ubinize", tmp, entries[2][1], entries[3][1],
+                        root, dest, args.verify_only)
+        report["factory"] = factory
+        if not args.verify_only:
+            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False, mode="w") as writer:
+                writer.write(json.dumps(factory, indent=2, sort_keys=True) + "\n")
+            os.replace(writer.name, dest.with_suffix(".json"))
+        else:
+            require(json.loads(dest.with_suffix(".json").read_text()) == factory,
+                    "Factory report differs from the image")
     if not args.verify_only:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=args.out.parent, delete=False) as writer:
@@ -253,6 +266,8 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     for key in ("base", "overlay", "out", "tools"):
         cli.add_argument("--" + key, required=True, type=Path)
+    cli.add_argument("--factory", action="store_true",
+                     help="also reproduce and verify the original-layout RC06 UBI format")
     cli.add_argument("--verify-only", action="store_true")
     args = cli.parse_args()
     require(args.out.suffix == ".bin" and args.out.resolve() != args.base.resolve() and
