@@ -278,6 +278,16 @@ func wanStatus() uplink {
 	}
 	return w
 }
+
+// OpenWrt exposes the volatile /var/run directory through /tmp/run as well.
+// Ambiguous paths must not qualify as independent credentials.
+func possiblySharedFile(path, expected string) bool {
+	if !filepath.IsAbs(path) || strings.Contains("/"+path+"/", "/../") {
+		return true
+	}
+	clean := filepath.Clean(path)
+	return clean == expected || clean == strings.Replace(expected, "/var/run/", "/tmp/run/", 1)
+}
 func bssOK(bodies ...string) bool { return (router{}).bssOK(bodies...) }
 func (r router) bssOK(bodies ...string) bool {
 	radio, psk := r.radio(), r.keyFile()
@@ -299,7 +309,7 @@ func (r router) bssOK(bodies ...string) bool {
 				}
 				found = found || current
 			}
-			if !current && k == "wpa_psk_file" && filepath.Clean(v) == psk {
+			if !current && k == "wpa_psk_file" && possiblySharedFile(v, psk) {
 				return false
 			}
 			if current {

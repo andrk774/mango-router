@@ -14,7 +14,7 @@ if sha256((out / firmware).read_bytes()).hexdigest() not in report:
     raise RuntimeError("Rerun firmware verification before packaging")
 verify_pair(out/firmware,out/"ax3600.manifest",out/"ax3600-metadata.json")
 third_party = {path: root / path for path in source if path.startswith("licenses/")}
-reports = {"TESTS.md": root / "docs/TESTS.md", "tests.txt": out / "tests.txt"}
+reports = {"WIFI.md": root / "docs/WIFI.md", "TESTS.md": root / "docs/TESTS.md", "tests.txt": out / "tests.txt"}
 common = {**third_party, **reports}
 
 

@@ -18,6 +18,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.62.0 && python -m playwright install --with-deps chromium
       - run: python tools/demo.py && python tests/ui.py && python tests/selector.py
+      - run: node tests/wifi-guard.cjs && python tests/wifi_guard.py
+      - run: node tests/stay-plan.cjs && node tests/field.cjs && python tests/field_browser.py && python tests/stay_plan.py
       - run: node tests/modem-dns.cjs && node tests/room-transfer.cjs --go
       - run: python tests/shift.py && python tests/accessibility.py
       - run: node tests/measurements.cjs && python tests/release_audit.py && python tests/observer.py

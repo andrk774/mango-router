@@ -23,9 +23,12 @@ type wire struct {
 	Speed int    `json:"speed,omitempty"`
 }
 type station struct {
-	MAC   string            `json:"mac"`
-	AP    string            `json:"ap"`
-	Stats map[string]uint64 `json:"stats"`
+	MAC    string            `json:"mac"`
+	AP     string            `json:"ap"`
+	Stats  map[string]uint64 `json:"stats"`
+	Signal *int              `json:"signal,omitempty"`
+	SAE    *bool             `json:"sae,omitempty"`
+	PMF    *bool             `json:"pmf,omitempty"`
 }
 type channel struct {
 	AP        string            `json:"ap"`
@@ -181,10 +184,20 @@ func stations(data, ap string) []station {
 			f := strings.Fields(row)
 			if len(f) > 1 && macPattern.MatchString(f[1]) && len(values) < 256 {
 				stats = map[string]uint64{}
-				values = append(values, station{strings.ToUpper(f[1]), ap, stats})
+				values = append(values, station{MAC: strings.ToUpper(f[1]), AP: ap, Stats: stats})
 			}
 		} else if stats != nil {
-			field(row, keys, stats)
+			if v, ok := strings.CutPrefix(strings.TrimSpace(row), "signal:"); ok {
+				// iw may include per-chain values in brackets. Use the overall dBm.
+				f := strings.Fields(v)
+				if len(f) >= 2 && f[len(f)-1] == "dBm" {
+					if n, err := strconv.Atoi(f[0]); err == nil && n >= -127 && n < 0 {
+						values[len(values)-1].Signal = &n
+					}
+				}
+			} else {
+				field(row, keys, stats)
+			}
 		}
 	}
 	return values
@@ -269,10 +282,12 @@ func telemetry() snapshot {
 		}
 		ap.Stats = survey(readCmd(iw, "dev", name, "survey", "dump"))
 		out.Channels = append(out.Channels, ap)
-		if len(out.Stations) < 256 {
-			out.Stations = append(out.Stations, stations(readCmd(iw, "dev", name, "station", "dump"), name)...)
+		if left := 256 - len(out.Stations); left > 0 {
+			rows := stations(readCmd(iw, "dev", name, "station", "dump"), name)
+			out.Stations = append(out.Stations, rows[:min(left, len(rows))]...)
 		}
 	}
+	readAssociations(ctx, out.Stations, "/var/run/hostapd/")
 	return out
 }
 

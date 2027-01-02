@@ -179,6 +179,11 @@ func TestExtensionIntentAndLostIsolation(t *testing.T) {
 
 func TestAmbiguousAccessPoint(t *testing.T) {
 	bss := "interface=mgstay\nbridge=br-mguest\nap_isolate=1\nwpa=2\nwpa_psk_file=" + psk + "\nwpa_key_mgmt=WPA-PSK\n"
+	for _, other := range []string{"/tmp/run/mango-stay.psk", "/var/run/../run/mango-stay.psk", "/tmp//run/./mango-stay.psk"} {
+		if bssOK(bss, "interface=home\nwpa_psk_file="+other) {
+			t.Errorf("accepted aliased path %q", other)
+		}
+	}
 	if bssOK(bss, bss) || bssOK("interface=home\nwpa_psk_file="+psk, bss) {
 		t.Fatal("ambiguous guest configuration on another radio")
 	}

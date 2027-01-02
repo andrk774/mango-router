@@ -54,6 +54,8 @@ function validateWifi(row, ssid, key, enabled) {
     throw Error(
       "На этом радиомодуле есть другие сети. Включите их по отдельности в LuCI.",
     );
+  if (key && row.encryption !== "none" && !secureModes.includes(row.encryption))
+    throw Error("Чтобы сохранить режим защиты этой сети, смените пароль в LuCI.");
   if (enabled && !key && !secureModes.includes(row.encryption))
     throw Error("Для включения этой сети задайте новый пароль WPA2.");
 }
@@ -295,6 +297,9 @@ class OpenWrt {
         : wireless
           ? radios(wireless, wstatus)
           : null,
+      guard: previous ? previous.guard : await WifiGuard.collect(
+        wireless, firewall, wstatus, extra, port => this.rpc("hostapd."+port,"get_clients")
+      ),
       blocked: previous ? previous.blocked : blocked,
     };
   }

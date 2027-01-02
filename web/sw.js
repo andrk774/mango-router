@@ -1,12 +1,13 @@
 // Static resources only. Never cache configuration, RPC or sessions.
 const scope = self.registration.scope;
 const prefix = "mango-router:" + scope + ":";
-const version = prefix + "13";
+const version = prefix + "15";
 const files = [
   "./",
   "app.js",
   "incidents.js",
   "api.js",
+  "wifi-guard.js",
   "telemetry.js",
   "companion.js",
   "stay.js",

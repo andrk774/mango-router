@@ -483,13 +483,14 @@ function content() {
       return clients(true)+Guide.devices();
     case "wifi":
       return (
-        wifi(true) +
+        wifi(true) + WifiGuard.card() +
         (stock?"":Guide.wireless()) +
         (stock
           ? ""
           : `<section class="card"><h2>Гостевой Wi-Fi</h2>
           <p>Брони A и B обслуживают разные изолированные точки. Временный пароль и отключение по времени выезда.</p>
           <button data-action="stay" class="primary">Управлять доступом</button><button data-action="stayB" class="link">Вторая бронь · B</button>
+          <button data-action="stayPlan" class="link">Занятость обеих сетей</button>
           <small class="note">Требуется изолированная точка доступа на AX3600. Время берётся с вашего устройства.</small></section>`) +
         links("Расширенные настройки", [
           ["Radio", "Радиомодули, каналы и гостевая сеть", "network/wireless"],
@@ -694,7 +695,7 @@ function login(message = "") {
   };
 }
 async function refresh(first = false, fast = false) {
-  if (busy || pending || modal.open || (!first && !connected)) return;
+  if (busy || pending || (modal.open && !$("#guardView")) || (!first && !connected)) return;
   const epoch = generation;
   busy = true;
   try {
@@ -720,10 +721,12 @@ async function refresh(first = false, fast = false) {
     }
     lastSuccess = Date.now();
     if (!partial) lastFull = lastSuccess;
+    if(partial) s.guard=state.guard;
     Guide.demoAdjust(s);
     state = s;
     Guide.observe(s);
     if(!stock&&!partial){
+      WifiGuard.observe(s);
       Telemetry.observe(s);
       const notes=Accounting.observe(s);
       if(!Guide.masked&&notes.length)toast(notes.join(" · "));
@@ -733,6 +736,7 @@ async function refresh(first = false, fast = false) {
     failure = "";
     updateSamples();
     render();
+    if (!partial) WifiGuard.update();
   } catch (e) {
     if (epoch !== generation) return;
     if (first) throw e;
@@ -742,7 +746,9 @@ async function refresh(first = false, fast = false) {
     }
     failure = e.message;
     last = null;
+    WifiGuard.gap();
     render();
+    WifiGuard.update();
   } finally {
     if (epoch === generation) busy = false;
   }
@@ -751,6 +757,7 @@ async function logout(message = "") {
   clearInterval(wallClock);
   spare=null;
   generation++;
+  WifiGuard.reset();
   Telemetry.reset();
   Accounting.reset();
   Companion.reset();
@@ -777,6 +784,7 @@ async function logout(message = "") {
 }
 async function selectDemo(be) {
   generation++;
+  WifiGuard.reset();
   Telemetry.reset();
   Accounting.reset();
   Companion.reset();
@@ -809,9 +817,9 @@ function edit(n) {
     `<form id="edit"><label>Название сети<input name="ssid" value="${esc(n.ssid)}" maxlength="32" required></label>
  <output id="countSsid" aria-live="polite"></output>
  <p id="affected" role="status">Проверяем подключения этой сети…</p>
- <label>Новый пароль<input name="key" type="password" autocomplete="new-password" placeholder="Оставить текущий" minlength="8" maxlength="63"></label>
+ <label>Новый пароль<input name="key" type="password" ${!secureModes.includes(n.encryption)&&n.encryption!=="none"?"disabled":""} autocomplete="new-password" placeholder="Оставить текущий" minlength="8" maxlength="63"></label>
  <label class="inline"><input type="checkbox" name="enabled" ${n.enabled ? "checked" : ""}>Включить точку доступа</label>
- <p>${secureModes.includes(n.encryption) ? "Текущий режим защиты сохранится." : "При задании пароля будет включена защита WPA2."} После смены Wi-Fi подключитесь заново и подтвердите настройки на этой вкладке. Для надёжности используйте кабель.</p>
+ <p>${secureModes.includes(n.encryption) ? "Текущий режим защиты сохранится." : n.encryption==="none" ? "При задании пароля будет включена защита WPA2." : "Для этой сети меняйте пароль в LuCI. Режим защиты здесь не меняется."} После смены Wi-Fi подключитесь заново и подтвердите настройки на этой вкладке. Для надёжности используйте кабель.</p>
  <p role="alert"></p><button class="primary">Применить на 90 секунд</button></form>`,
   );
   const field = $("#edit").elements.ssid;
@@ -1003,6 +1011,10 @@ document.addEventListener("click", async (e) => {
     return;
   }
   switch (action) {
+    case "wifiGuard": case "guardNet": case "guardGuest": case "guardLog":
+    case "guardExport": case "guardClear": case "guardRefresh":
+      if(connected && !stock && !Guide.masked) WifiGuard.action(action);
+      break;
     case "read":readAddress(button);break;
     case "quickprobe":
       if(!modal.open&&connected&&!Guide.masked){
@@ -1069,6 +1081,9 @@ document.addEventListener("click", async (e) => {
       break;
     case "probe":
       diagnose();
+      break;
+    case "stayPlan":
+      if (!stock) openStayPlan();
       break;
     case "stayB":
       if(!stock)openStay("stay",{room:"B"});
@@ -1140,12 +1155,15 @@ async function start() {
   }
   setInterval(tick, demo ? 3000 : 5000);
   for (const event of ["pageshow","pagehide","resume","freeze"]) {
-    window.addEventListener(event, () => {last=null;Accounting.pause();},true);
+    window.addEventListener(event, (e) => {
+      last=null;Accounting.pause();
+      if(event!=="pageshow"||e.persisted) WifiGuard.gap();
+    },true);
   }
   document.addEventListener("visibilitychange", () => {
     Accounting.pause();
-    if(document.hidden){last=null;quiet();}
-    else {last=null;tick();}
+    if(document.hidden){last=null;quiet();WifiGuard.gap();}
+    else {last=null;lastFull=0;WifiGuard.update();tick();}
   });
 }
 start().catch((err) => {

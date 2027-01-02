@@ -122,14 +122,17 @@ with TemporaryDirectory() as d:
         image.name.removesuffix("-squashfs-sysupgrade.bin") + ".manifest"
     )
     packages = {line.split(" - ")[0] for line in manifest.read_text().splitlines()}
-    expected = set((root / f"build/{variant}.packages").read_text().split()) | {
+    requested = (root / f"build/{variant}.packages").read_text().split()
+    excluded = {p[1:] for p in requested if p.startswith("-")} | {"wpad-basic-mbedtls"}
+    check(not packages.intersection(excluded), "excluded package absent from manifest")
+    expected = {p for p in requested if not p.startswith("-")} | {
         "rpcd-mod-luci",
         "ath11k-firmware-ipq8074",
         "ipq-wifi-xiaomi_ax3600",
         "kmod-ath10k-ct-smallbuffers",
         "kernel",
         "uhttpd",
-        "wpad-basic-mbedtls",
+        "wpad-mbedtls",
     }
     check(
         packages >= expected,

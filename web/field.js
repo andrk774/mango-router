@@ -6,6 +6,15 @@ function fieldCases({add, check, num, count, list, name, bool, sum, round, group
    const b=[...a].sort((x,y)=>x-y);
    return b.length ? (b[Math.floor((b.length-1)/2)]+b[Math.floor(b.length/2)])/2 : null;
  };
+ // A local training heuristic, not an outage verdict. Keep the input order.
+ const delaySummary = samples => {
+   const middle = median(samples);
+   return {
+     "Медиана, мс":middle,
+     "Скачки, мс":samples.length<3 ? [] : samples.filter(t=>t>3*middle),
+     "Порог скачка":samples.length<3 ? "нужно хотя бы три замера" : "строго выше трёх медиан",
+   };
+ };
  const signed = x=>num(x,-1e6,1e6);
  const interval = (a,b)=>round(num(b,num(a))-a);
 
@@ -25,7 +34,9 @@ function fieldCases({add, check, num, count, list, name, bool, sum, round, group
  },d=>{
    const labels={PADI:"ожидание ответа оператора",PADO:"концентратор найден",PADR:"ожидание сеанса",PADS:"сеанс открыт",LCP:"согласование линии",AUTH_FAIL:"отказ авторизации",CARRIER_DOWN:"проверьте кабель Ethernet",PADT:"сеанс завершён",IPCP:"IPv4 выдан",IPv6CP:"IPv6 согласован",IPCP_FAIL:"отказ IPCP",IPv6CP_FAIL:"отказ IPv6CP"};
    const events=ordered(d.events), history=[], attempts=[], closed=[];
-   let phase, ac, id, start=null, ip=null, v4="ожидание",v6=v4,mru=null,foreign=0;
+   let phase="нет активного сеанса", ac, id, start=null, ip=null, v4="ожидание",v6=v4,mru=null,foreign=0;
+   const negotiation = new Set(["LCP","IPCP","IPv6CP","IPCP_FAIL","IPv6CP_FAIL"]);
+   let outside=0;
    for(const r of events){
      check(Object.hasOwn(labels,r.code),"Неизвестная стадия");
      const {code,t}=r;
@@ -34,20 +45,29 @@ function fieldCases({add, check, num, count, list, name, bool, sum, round, group
      }
      if(code==="PADR")ac=name(r.ac);
      if((ac!=null && r.ac!=null && ac!==r.ac)||(id!=null && r.id!=null && id!==r.id)){foreign++;continue}
-     if(code==="PADS"){ac=name(r.ac);id=count(r.id,1,65534);start=t}
+     // Late negotiation messages do not reopen a closed session. Only PADS
+     // can provide a new session start, including when a capture starts there.
+     if(start===null && negotiation.has(code)){outside++;continue}
+     if(code==="PADS"){
+       ac=name(r.ac);id=count(r.id,1,65534);start=t;
+       ip=mru=null;v4=v6="ожидание";
+     }
      if(code==="LCP")mru=count(r.mru,1,65535);
-     if(code==="IPCP"){v4="есть";ip=start===null?null:interval(start,t)}
+     if(code==="IPCP"){v4="есть";ip=interval(start,t)}
      if(code==="IPv6CP")v6="есть";
-     if(code==="IPCP_FAIL")v4="отказ";
+     if(code==="IPCP_FAIL"){v4="отказ";ip=null}
      if(code==="IPv6CP_FAIL")v6="отказ";
-     if(code==="PADT"||code==="CARRIER_DOWN"){closed.push(t);v4=v6="отключено";start=null}
+     if(code==="PADT"||code==="CARRIER_DOWN"||code==="AUTH_FAIL"){
+       if(start!==null && code!=="AUTH_FAIL")closed.push(t);
+       v4=v6="отключено";start=ip=mru=null;
+     }
      phase=labels[code];
      history.push([code,interval(events[0].t,t)]);
    }
    const tags=[...list(d.terminal,0,2),...list(d.router,0,2)];
    [...tags,...list(d.contract,0,4)].forEach(v=>count(v,1,4094));
    const gaps=closed.slice(1).map((t,i)=>t-closed[i]);
-   return {"Стадия":phase,IPv4:v4,IPv6:v6,"IPCP, с":ip,"Чужие":foreign,
+   return {"Стадия":phase,IPv4:v4,IPv6:v6,"IPCP, с":ip,"Чужие":foreign,"Вне сеанса":outside,
     "Метки VLAN":JSON.stringify(tags)===JSON.stringify(d.contract)?"совпадают":tags.length===2&&d.contract.length===1?"двойная метка":"сверьте договор",
     "Суточный лимит возможен":gaps.length>=2&&gaps.every(x=>Math.abs(x-86400)<=60),
     "За минуту, максимум":attempts.reduce((m,t)=>Math.max(m,attempts.filter(at=>at<=t&&at>t-60).length),0),
@@ -131,12 +151,18 @@ function fieldCases({add, check, num, count, list, name, bool, sum, round, group
    const online=safe&&d.type==="application/ipp"&&d.operation==="Get-Printer-Attributes"&&count(d.request,1)===count(d.reply,1)&&status<=255&&Array.isArray(d.formats);
    const common=online?list(d.client).filter(f=>list(d.formats).includes(f)):[];
    const found=!bool(d.responseLost)||bool(d.listed);
-   const received=unique(list(d.segments)).filter(s=>list(d.allowed,0).includes(s));
+   const allowed=new Set(list(d.allowed,0).map(name));
+   const received=unique(list(d.segments).map(name)).filter(s=>allowed.has(s));
+   const reason=!safe?"остановлено до отправки":
+     !online?"не подтверждён IPP":
+     !common.length?"нет общего формата":
+     !received.length?"нет разрешённых сегментов среди выбранных":
+     !found?"исход неизвестен, проверьте очередь":null;
    check(["media-empty","paused","ready","unknown"].includes(d.queue));
    return {"Связь":online,"Очередь":online?d.queue:"нет данных",
-     "Проверка":!safe?"остановлено до отправки":!online?"не подтверждён IPP":!common.length?"нет общего формата":!found?"исход неизвестен, проверьте очередь":"принято",
-     "Заявки":common.length&&found?received.length:0,"Автоповтор":false,"Код IPP":online?status:null,
-     "Первый ответ, мс":timing[0],"Следующие, мс":timing.slice(1),"Секунды":round(60*count(d.pages,1)/num(d.ppm,0.01))};
+     "Проверка":reason??"принято",
+     "Заявки":reason?0:received.length,"Автоповтор":false,"Код IPP":online?status:null,
+     ...delaySummary(timing),"Первый ответ, мс":timing[0],"Следующие, мс":timing.slice(1),"Секунды":round(60*count(d.pages,1)/num(d.ppm,0.01))};
  });
  add("tcp","TCP · передача и очередь SQM",
  "Скорость в Мбит/с, RTT в мс. Укажите контрольный размер и фактический объём до повторных передач, число кадров, меток VLAN, наличие PPPoE. runs — прогоны с разной параллельностью. Участки segments упорядочены по времени прихода, смещение от начала в байтах.",{
@@ -281,7 +307,7 @@ function fieldCases({add, check, num, count, list, name, bool, sum, round, group
    const modes=list(d.runs).map(r=>[name(r.mode),num(r.ma),num(r.delay)]);
    return {"DTIM, мс":current?round(count(d.tu,1)*1.024*count(d.dtim,1)):null,
     "Подключена":bool(d.associated),"Спит":current&&bool(d.asleep),
-    "Первое и обычное, мс":[timings[0],avg(timings.slice(1))],"Расписание":!current?"нет данных":bool(d.confirmed)?"согласовано":"предложение клиента",
+    ...delaySummary(timings),"Первое и обычное, мс":[timings[0],avg(timings.slice(1))],"Расписание":!current?"нет данных":bool(d.confirmed)?"согласовано":"предложение клиента",
     "Очереди":current?list(d.queues,0).map(name):[],"Риск переполнения":count(d.available)<count(d.expected),
     "Вне плана":count(d.missed)-count(d.planned,0,d.missed),"По режимам":modes,
     "Минимальный ток при допустимой задержке":modes.filter(r=>r[2]<=num(d.limit)).sort((a,b)=>a[1]-b[1])[0]??null};

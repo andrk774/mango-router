@@ -5,7 +5,7 @@ from hashlib import sha256
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parents[1]
-source = ["README.md", ".gitignore", "go.mod", "assets.go"]
+source = [".github/workflows/check.yml", "README.md", ".gitignore", "go.mod", "assets.go"]
 for folder in [
     "web",
     "overlay",

@@ -1100,3 +1100,36 @@ button.primary {
   dialog:has(#countdown) h2,#countdown {font-size:1.1rem;margin:3px 0}
   #countdown + .actions {gap:5px;margin:5px 0}
 }
+#stayPlan input, #stayPlan select { min-width: 0; width: 100%; max-width: 100%; }
+#stayPlan [hidden] { display: none; }
+.planTrack {
+  display: block;
+  background: var(--line);
+  border-radius: .5rem;
+  overflow: hidden;
+  margin-top: .25rem;
+}
+.planTrack i { display: block; height: .7rem; background: var(--accent); }
+#planBars p:nth-of-type(3) i { background: var(--orange); }
+
+.grid.wifi [data-action=stayB]{margin-right:15px}
+.grid.wifi [data-action=wifiGuard]+small{display:block;margin-top:10px}
+.grid.wifi [data-action=stayB],.grid.wifi [data-action=stayPlan]{min-height:40px}
+/* Wi-Fi evidence stays in a read-only dialog, including on mobile. */
+dialog:has(#guardView){width:min(570px,95%);overflow-wrap:anywhere}
+.wgTabs,.wgRow,.wgActions{display:flex;gap:9px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.wgTabs{background:var(--bg);padding:4px;border-radius:14px;margin:16px 0 12px;gap:2px}
+.wgTabs button{padding:9px 4px;flex:1;border-radius:11px;min-height:42px;font-size:13px}
+.wgTabs [aria-pressed=true]{color:var(--text);background:var(--card);box-shadow:var(--shadow);outline:1px solid var(--line)}
+.wgBox{padding:14px 16px;border:1px solid var(--line);border-radius:16px;margin:12px 0}
+.wgBox h3{font-size:16px;margin:0 0 6px}
+.wgRow{font-size:13px;padding:4px 0;gap:4px}
+.wgRow b{margin-left:auto}
+.wgClient{font-size:14px;margin-top:10px;border-top:1px solid var(--line);padding:12px 0 4px}
+.wgAlert{color:var(--red)}
+.wgOk,.wgActions button{color:var(--text)}
+.wgActions button{padding:8px 0;min-height:42px}
+.wgActions button:disabled{color:var(--soft)}
+#guardView p{font-size:13px;color:var(--ink);margin:10px 0}
+#guardView p.wgAlert{color:var(--red)}
+@media(max-width:400px){dialog:has(#guardView){padding:15px}.wgBox{padding:12px}.wgTabs button{font-size:12px}}

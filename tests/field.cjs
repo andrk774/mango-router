@@ -109,3 +109,39 @@ assert.deepEqual(run('iptv',{},d=>{d.viewers[2].query=10;d.viewers[2].ttl=10;d.p
 assert.deepEqual(Object.keys(lab.share("ipp",print)),["Код IPP","Первый ответ, мс","Следующие, мс"]);
 assert.match(ont["Действие"],/оператору/);
 console.log('PASS local field calculations');
+
+// A successful printer probe alone never accepts jobs for a denied segment.
+const denied=run("ipp",{segments:["guest"],allowed:["home"]});
+assert.equal(denied["Связь"],true);
+assert.equal(denied["Заявки"],0);
+assert.match(denied["Проверка"],/сегмент/i);
+assert.match(run("ipp",{allowed:[]})["Проверка"],/сегмент/i);
+assert.equal(run("ipp",{segments:["home","home"]})["Заявки"],1);
+assert.match(run("ipp",{listed:false})["Проверка"],/неизвестен/);
+assert.match(run("ipp",{client:["other"]})["Проверка"],/формат/);
+assert.throws(()=>run("ipp",{segments:[null],allowed:[null]}));
+for(const [end,label] of [["PADT",/завершён/],["CARRIER_DOWN",/кабел/],["AUTH_FAIL",/авторизац/]]){
+  const closed=run("pppoe",{},d=>d.events.push({t:20,code:end},{t:21,code:"IPCP"},{t:22,code:"IPv6CP"}));
+  assert.match(closed["Стадия"],label);
+  assert.equal(closed.IPv4,"отключено");
+  assert.equal(closed.IPv6,"отключено");
+  assert.equal(closed["IPCP, с"],null);
+  assert.equal(closed["Вне сеанса"],2);
+  assert.equal(closed["Стадии от начала, с"].at(-1)[0],end);
+}
+const again=run("pppoe",{},d=>d.events.push({t:20,code:"PADT"},{t:21,code:"PADI"},
+  {t:22,code:"IPCP"},{t:23,code:"PADS",ac:"A",id:8},{t:24,code:"IPCP",id:3},{t:25,code:"IPCP",id:8}));
+assert.equal(again.IPv4,"есть");
+assert.equal(again.IPv6,"ожидание");
+assert.equal(again["IPCP, с"],2);
+assert.equal(again["Чужие"],1);
+assert.equal(again["Вне сеанса"],1);
+const delays=run("ipp",{latency:[10,10,300]});
+assert.equal(delays["Медиана, мс"],10);
+assert.deepEqual(delays["Скачки, мс"],[300]);
+assert.deepEqual(run("ipp",{latency:[10,10,300,300]})["Скачки, мс"],[]);
+assert.equal(run("ipp",{latency:[10,11]})["Медиана, мс"],10.5);
+assert.deepEqual(run("ipp",{latency:[300]})["Скачки, мс"],[]);
+assert.deepEqual(run("ipp",{latency:[10,30,10]})["Скачки, мс"],[]);
+assert.deepEqual(run("powersave",{latency:[300,10,10]})["Скачки, мс"],[300]);
+console.log("PASS field acceptance, delayed negotiation events and delay samples");
