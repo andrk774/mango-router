@@ -1,0 +1,11 @@
+{
+  "mango-guard": {
+    "description": "Mango Guard status and notification control",
+    "read": {"ubus": {
+      "mango_guard": ["status"],
+      "hostapd.*": ["get_clients"],
+      "system": ["board", "info"]
+    }},
+    "write": {"ubus": {"mango_guard": ["alerts"], "session": ["destroy"]}}
+  }
+}

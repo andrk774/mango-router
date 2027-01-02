@@ -1,0 +1,5 @@
+/MangoGuard/build/
+__pycache__/
+*.bin
+*.map
+*.elf

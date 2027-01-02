@@ -32,4 +32,7 @@ with TemporaryDirectory() as t:
         subprocess.run(cmd,check=True,cwd=clean,env={**os.environ,"GOPROXY":"off","GOTOOLCHAIN":"local"})
     assert (clean/"out/mango-be7000").read_bytes()[:4]==b"\x7fELF"
     assert "connect-src 'none'" in (clean/"out/Mango-Router-Demo.html").read_text()
+    subprocess.run(["bash","tools/build_beam.sh"],check=True,cwd=clean,env={**os.environ,"GOPROXY":"off","GOTOOLCHAIN":"local"})
+    assert (clean/"out/beam-root/usr/sbin/mango-guard").read_bytes()[:4]==b"\x7fELF"
+    assert not (clean/"out/beam-root/etc/mango-guard.json").exists()
     print("PASS clean source ZIP, demo, tests, BE7000 ARM64 cross-build")

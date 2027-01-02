@@ -1,0 +1,10 @@
+#!/bin/sh
+if [ "$INTERFACE" = lan ] && [ -f /etc/mango-guard.json ] && /etc/init.d/mango-guard enabled; then
+    case "$ACTION" in
+        ifup|ifupdate)
+            if [ "$ACTION" = ifup ] || [ "$IFUPDATE_ADDRESSES" = 1 ]; then
+                /etc/init.d/mango-guard restart
+            fi ;;
+        ifdown) /etc/init.d/mango-guard stop ;;
+    esac
+fi

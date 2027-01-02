@@ -26,4 +26,29 @@ jobs:
       - run: node tests/wan-days.cjs && node tests/planner.cjs && python tests/planner.py && python tests/guide.py
       - run: node tests/policies.cjs && python tests/policies.py && python tests/monochrome.py && python tests/profiles.py && python tests/image_policy.py && python tools/panel_check.py
       - run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /tmp/mango-rpc ./guest
+      - name: ESP32-C5 firmware protocol and USB provisioning
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined esp32c5/tests/contract.cpp -o "$RUNNER_TEMP/mango-c5" -lcrypto
+          "$RUNNER_TEMP/mango-c5"
+          python -B esp32c5/tests/test_provision.py
+          MANGO_WIRE_TEST=1 go test -race -count=1 ./beam
+      - name: Beam WRT panel, ACL and packaging checks
+        run: |
+          python tests/beam_ui.py
+          python tests/test_beam_image.py
+          bash tools/build_beam.sh
       - run: python tests/clean_archive.py
+  be7000:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Assemble and recheck BE7000 RC06 on pinned Beam WRT
+        run: bash tools/assemble_beam.sh
