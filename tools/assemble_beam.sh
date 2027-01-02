@@ -15,8 +15,8 @@ fetch() {
     local url=$1 path=$2 sum=$3 max=$4
     need curl
     printf 'Загрузка %s\n' "${path##*/}"
-    curl -q --proto '=https' --proto-redir '=https' --fail --silent --show-error \
-        --location --max-redirs 8 --connect-timeout 30 --max-time 600 --retry 2 \
+    curl -q --http1.1 --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+        --location --max-redirs 8 --connect-timeout 30 --max-time 600 --retry 2 --retry-all-errors \
         --max-filesize "$max" --output "$path" "$url"
     verify "$sum" "$path"
 }
@@ -59,8 +59,43 @@ if [[ -z $ib ]]; then
     need tar
     need zstd
     name=openwrt-imagebuilder-25.12.7-qualcommax-ipq807x.Linux-x86_64.tar.zst
-    fetch "https://downloads.openwrt.org/releases/25.12.7/targets/qualcommax/ipq807x/$name" \
-        "$work/$name" 69fb366b8b8d21f458ce336c3a1c5f4483b676556a283d1b2c579096bce87133 107649933
+    need curl
+    origin="https://downloads.openwrt.org/releases/25.12.7/targets/qualcommax/ipq807x/$name"
+    archive_sha=69fb366b8b8d21f458ce336c3a1c5f4483b676556a283d1b2c579096bce87133
+    # The official mirror may reset a long HTTP/2 transfer. Short, bounded
+    # requests use the same HTTPS origin and one final pinned archive digest.
+    echo "Загрузка ImageBuilder по частям"
+    if python3 - "$origin" "$work/$name" 107649933 <<'PY'
+import concurrent.futures, pathlib, subprocess, sys
+url, output, length = sys.argv[1:]
+length = int(length)
+block = 2 * 1024 * 1024
+def get(start):
+    size = min(block, length - start)
+    part = pathlib.Path(output + "." + str(start))
+    r = subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+        "--http1.1", "--location", "--max-redirs", "6", "--connect-timeout", "15",
+        "--max-time", "95", "--retry", "2", "--retry-all-errors", "--fail", "--silent",
+        "--max-filesize", str(size), "--range", f"{start}-{start+size-1}",
+        "--output", str(part), "--write-out", "%{http_code}", url], capture_output=True)
+    if r.returncode or r.stdout != b"206" or part.stat().st_size != size:
+        raise SystemExit("Не удалось получить часть ImageBuilder")
+    return part
+with open(output, "xb") as out:
+    out.write(get(0).read_bytes())
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for i, part in enumerate(pool.map(get, range(block, length, block)), 2):
+            out.write(part.read_bytes())
+            part.unlink()
+            if i % 10 == 0:
+                print("Получено", out.tell(), "из", length, flush=True)
+PY
+    then
+        verify "$archive_sha" "$work/$name"
+    else
+        echo "Повторная загрузка целого архива по HTTP/1.1"
+        fetch "$origin" "$work/$name" "$archive_sha" 107649933
+    fi
     ib=$work/imagebuilder
     mkdir -- "$ib"
     selected=()
