@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mango Router · Мастер BE7000</title>
+<link rel="icon" href="/panel/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+ <img width="38" height="38" src="/panel/icon.svg" alt="">
+ <b>Mango Router</b><span class="tag">0.2.1 Preview</span>
+ <button id="quit" class="link">Завершить</button>
+</header>
+<main>
+ <div class="headline"><h1>Подключение роутера</h1>
+ <span class="local"><i></i> Локально на ПК</span></div>
+ <div id="notice" role="alert" hidden></div>
+ <div class="grid">
+  <div>
+   <article class="device">
+    <div class="top"><small>УСТРОЙСТВО</small><span id="badge">Поиск</span></div>
+    <h2 id="device">Определяем модель…</h2>
+    <svg class="router" viewBox="0 0 380 175" aria-hidden="true">
+     <defs>
+      <linearGradient id="lid" x2="0" y2="1"><stop stop-color="#475956"/><stop offset="1" stop-color="#243232"/></linearGradient>
+      <linearGradient id="shaft"><stop stop-color="#798784"/><stop offset=".28" stop-color="#3e4d4f"/><stop offset="1" stop-color="#101d20"/></linearGradient>
+      <pattern id="vents" width="4" height="5" patternUnits="userSpaceOnUse"><rect width="2" height="5" fill="#111919"/></pattern>
+      <rect id="pole" x="-6" y="-85" width="12" height="89" rx="3" fill="url(#shaft)" stroke="#7f918d" stroke-width=".5"/>
+     </defs>
+     <ellipse cx="190" cy="151" rx="147" ry="13" fill="#0e1e1c" opacity=".48"/>
+     <use href="#pole" transform="translate(60 119) rotate(-28)"/><use href="#pole" transform="translate(320 119) rotate(28)"/>
+     <use href="#pole" transform="translate(86 100) rotate(-13)"/><use href="#pole" transform="translate(294 100) rotate(13)"/>
+     <use href="#pole" transform="translate(135 96) rotate(-6)"/><use href="#pole" transform="translate(245 96) rotate(6)"/>
+     <use href="#pole" transform="translate(190 93)"/>
+     <path d="M49 121L331 121 318 147 Q312 154 306 154 H74 Q68 154 62 147Z" fill="#0b1416"/>
+     <path d="M50 121L330 121 321 140H59Z" fill="url(#vents)"/>
+     <path d="M88 91H292L331 121Q332 126 319 127H61Q48 126 49 121Z" fill="url(#lid)" stroke="#6a7d76" stroke-width="1"/>
+     <path d="M95 96H285L314 118H66Z" fill="url(#vents)" opacity=".6"/>
+     <path d="M171 91H209L216 127H164Z" fill="url(#lid)"/>
+     <rect x="185" y="132" width="10" height="3" rx="1.5" fill="#ffb447"/>
+    </svg>
+    <div class="facts">
+     <div><span>Шлюз</span><b id="ip">—</b></div>
+     <div><span>Версия Xiaomi</span><b id="rom">—</b></div>
+    </div>
+   </article>
+   <div class="controls">
+    <label id="choose" hidden>Сеть Windows<select id="gateway"></select></label>
+    <button id="retry">Проверить снова</button>
+    <button id="save" class="link" hidden>Сохранить отчёт</button>
+   </div>
+   <p id="info" aria-live="polite">Читаем адрес шлюза Windows.</p>
+  </div>
+  <div class="actions">
+   <article>
+    <h2>Что доступно</h2>
+    <section>
+     <div class="row"><h3>Прошивка Mango</h3><span class="chip warn">Запись закрыта</span></div>
+     <p id="firmware">У заводской Xiaomi нет подтверждённого способа принять неподписанный образ Mango. Не загружайте файлы .ubi и .bin в меню Xiaomi.</p>
+    </section>
+    <section id="monitor" hidden>
+     <div class="row"><h3>Связь с роутером</h3><span class="chip">Без SSH</span></div>
+     <p id="health">Можно следить за доступностью панели Xiaomi и изменением версии каждые 30 секунд.</p>
+     <button id="watch">Начать наблюдение</button>
+    </section>
+    <section id="module" hidden>
+     <div class="row"><h3>Панель Mango</h3><span class="chip">Через SSH</span></div>
+     <p>Временный модуль в памяти роутера покажет устройства, нагрузку и трафик. Работает только на чтение. Нужен уже настроенный вход по ключу через OpenSSH Windows.</p>
+     <form id="deploy">
+      <label>Учётная запись SSH<input id="user" maxlength="32" placeholder="Имя пользователя" autocomplete="off" spellcheck="false" required></label>
+      <button class="primary" id="run">Установить временный модуль</button>
+     </form>
+     <p id="progress" role="status"></p>
+    </section>
+    <section id="connected" hidden>
+     <h3>Временный модуль запущен</h3>
+     <p>Проверены модель, версия и первый ответ. Откройте панель сейчас. Через 90 секунд без запросов модуль завершит работу.</p>
+     <a target="_blank" rel="noopener noreferrer" class="primary button" id="open">Открыть панель Mango ↗</a>
+     <button id="stop">Остановить модуль</button>
+    </section>
+   </article>
+   <article>
+    <details>
+     <summary>Проверить файл прошивки</summary>
+     <p>Сравним размер и SHA-256 с эталонами Mango 0.2.0 для RC06. Файл останется на компьютере.</p>
+     <label class="button file">Выбрать .bin или .ubi<input type="file" id="image" accept=".bin,.ubi"></label>
+     <p id="match" role="status"></p>
+    </details>
+   </article>
+  </div>
+ </div>
+</main>
+<footer>Мастер закрывается через 10 минут бездействия. <a href="/licenses/Manrope.txt" target="_blank" rel="noopener">Manrope</a> · <a href="/licenses/Lucide.txt" target="_blank" rel="noopener">Lucide</a></footer>
+</body></html>

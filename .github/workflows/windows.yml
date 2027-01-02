@@ -1,0 +1,88 @@
+name: Mango Router Windows
+on:
+  push:
+    branches: [main]
+    tags: [v0.2.1-windows-preview]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test stock monitor, desktop server and Windows platform code
+        run: |
+          go test -count=1 -race ./stock ./windows
+          GOOS=windows GOARCH=amd64 go vet ./windows
+      - name: Build x64 installer with ARM64 telemetry module
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y nsis
+          python -m pip install Pillow==13.0.0 playwright==1.62.0
+          bash windows/build.sh
+      - name: Exercise the local wizard with synthetic data
+        run: |
+          python -m playwright install --with-deps chromium
+          MANGO_WIZARD_UI=1 go test -v -count=1 -run TestWizardBrowser ./windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mango-Router-Windows
+          if-no-files-found: error
+          path: |
+            out/Mango-Router.exe
+            out/Mango-Router-Setup-0.2.1-x64.exe
+            out/SHA256SUMS-Windows.txt
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mango-Router-Windows
+          path: out
+      - name: Install, check application and shortcuts, upgrade, remove
+        shell: pwsh
+        run: ./windows/smoke.ps1
+  release:
+    if: github.repository == 'andrk774/mango-router' && github.event_name == 'push' && github.ref == 'refs/tags/v0.2.1-windows-preview'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mango-Router-Windows
+          path: out
+      - name: Publish the tested Windows preview only for the exact tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          sha256sum -c --strict SHA256SUMS-Windows.txt
+          tag=v0.2.1-windows-preview
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title 'Mango Router 0.2.1 Preview · мастер для Windows x64' --notes-file ../windows/release.md \
+            Mango-Router-Setup-0.2.1-x64.exe Mango-Router.exe SHA256SUMS-Windows.txt

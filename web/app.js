@@ -1141,7 +1141,19 @@ async function start() {
       throw Error("Неизвестная платформа.");
     stock = platform.platform === "stock";
     backend = stock ? new Stock() : new OpenWrt();
-    login();
+    if (stock && platform.desktop === true && location.hostname === "127.0.0.1" &&
+        /^#[0-9a-f]{64}$/.test(location.hash)) {
+      const session = location.hash.slice(1);
+      history.replaceState(null, "", location.pathname);
+      await backend.login(session);
+      try {
+        await refresh(true);
+        idle = Date.now();
+      } catch {
+        await backend.logout();
+        login("Модуль отключён. Вернитесь в мастер Windows.");
+      }
+    } else login();
   }
   for (const event of ["pointerdown", "keydown"])
     document.addEventListener(event, () => (idle = Date.now()));

@@ -7,3 +7,5 @@ __pycache__/
 # Device-only secrets
 **/etc/mango-guard.json
 mango-guard.json.secret
+
+/windows/payload.arm64

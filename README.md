@@ -1,5 +1,7 @@
 # Mango Router · 0.2.0 Preview для BE7000
 
+**[Мастер Windows x64 0.2.1 Preview](docs/BE7000-WINDOWS.md)** · [Скачать установщик](https://github.com/andrk774/mango-router/releases/download/v0.2.1-windows-preview/Mango-Router-Setup-0.2.1-x64.exe) · Версия Xiaomi, контроль связи, проверка файлов и временная панель при уже настроенном доступе по SSH. Заводская прошивка сохраняется.
+
 **[BE7000 RC06 на базе Beam WRT](docs/BE7000-BEAM.md)** · [Сборка за одну команду](tools/beam_notes.md) · [Датчик ESP32-C5](esp32c5/README.md) · [Комплекты на GitHub](https://github.com/andrk774/mango-router/releases/tag/v0.2.0-preview)
 
 **[Для исходной разметки RC06 есть отдельный формат Factory UBI](docs/BE7000-FACTORY.md).** В актуальных исходниках команда `bash tools/assemble_beam.sh --factory` создаёт оба формата. UBI предназначен для стенда. Не загружайте его в меню обновления Xiaomi. Установка на физический RC06 не проверена.

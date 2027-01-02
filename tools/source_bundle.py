@@ -5,13 +5,14 @@ from hashlib import sha256
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parents[1]
-source = [".github/workflows/check.yml", "README.md", ".gitignore", "go.mod", "assets.go"]
+source = [".github/workflows/check.yml", ".github/workflows/windows.yml", "README.md", ".gitignore", "go.mod", "assets.go"]
 for folder in [
     "beam",
     "esp32c5",
     "web",
     "overlay",
     "stock",
+    "windows",
     "guest",
     "licenses",
     "tools",
@@ -26,6 +27,7 @@ for folder in [
         and "esp32c5/MangoGuard/build" not in file.as_posix()
         and file.name != "mango-guard.json.secret"
         and not (file.name == "mango-guard.json" and file.parent.name == "etc")
+        and file.name != "payload.arm64"
         and "__pycache__" not in file.parts and not file.name.startswith(".")
     ]
 
